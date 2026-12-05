@@ -50,6 +50,8 @@ export function FamilyPersonSheet({
   onLoadTreePeople,
   onLinkPerson,
   onUnlinkPerson,
+  onPreviewGedcom,
+  onMergeGedcom,
   onDelete,
   photos,
   onAddPhoto,
@@ -77,6 +79,10 @@ export function FamilyPersonSheet({
   onLoadTreePeople: (treeId: string) => Promise<TreePersonHit[]>;
   onLinkPerson: (treeId: string, personId: string) => Promise<void>;
   onUnlinkPerson: () => Promise<void>;
+  onPreviewGedcom: (
+    bytes: Uint8Array,
+  ) => Promise<TreePersonHit[]> | TreePersonHit[];
+  onMergeGedcom: (bytes: Uint8Array, xref: string) => Promise<void>;
   onDelete?: () => Promise<void>;
   photos: PersonPhoto[];
   onAddPhoto: (file: File) => Promise<void>;
@@ -343,26 +349,38 @@ export function FamilyPersonSheet({
                     </li>
                   ))}
                 </ul>
-                {onAddParents ? (
-                  <button
-                    type="button"
-                    className="mt-3 rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
-                    disabled={busy || relatives.parents.length > 0}
-                    onClick={() => addRelative(onAddParents)}
-                  >
-                    הוספת הורים
-                  </button>
-                ) : null}
-                {onRemoveAncestors ? (
-                  <button
-                    type="button"
-                    className="mt-3 rounded-xl bg-red-50 px-3 py-2 font-medium text-red-700 disabled:opacity-40"
-                    disabled={busy || relatives.parents.length === 0}
-                    onClick={() => setConfirmingAncestors(true)}
-                  >
-                    מחיקת כל המשפחה מלמעלה
-                  </button>
-                ) : null}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {onAddParents ? (
+                    <button
+                      type="button"
+                      className="rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+                      disabled={busy || relatives.parents.length > 0}
+                      onClick={() => addRelative(onAddParents)}
+                    >
+                      הוספת הורים
+                    </button>
+                  ) : null}
+                  <GedcomAncestorFile
+                    busy={busy}
+                    onPreview={onPreviewGedcom}
+                    onMerge={(bytes, xref) =>
+                      addRelative(() => onMergeGedcom(bytes, xref))
+                    }
+                    onError={(message) =>
+                      addRelative(() => Promise.reject(new Error(message)))
+                    }
+                  />
+                  {onRemoveAncestors ? (
+                    <button
+                      type="button"
+                      className="rounded-xl bg-red-50 px-3 py-2 font-medium text-red-700 disabled:opacity-40"
+                      disabled={busy || relatives.parents.length === 0}
+                      onClick={() => setConfirmingAncestors(true)}
+                    >
+                      מחיקת כל המשפחה מלמעלה
+                    </button>
+                  ) : null}
+                </div>
               </section>
               <section>
                 <p className="text-neutral-600">בן/בת זוג</p>
@@ -485,7 +503,9 @@ export function FamilyPersonSheet({
               trees={otherTrees}
               busy={busy}
               onLoadPeople={onLoadTreePeople}
-              onLink={(treeId, personId) => addRelative(() => onLinkPerson(treeId, personId))}
+              onLink={(treeId, personId) =>
+                addRelative(() => onLinkPerson(treeId, personId))
+              }
               onUnlink={() => addRelative(onUnlinkPerson)}
             />
           ) : null}
@@ -757,12 +777,18 @@ function PersonPhotos({
         </button>
       </div>
       <p className="mt-2 text-sm text-neutral-500">
-        אפשר להדביק תמונה עם <span dir="ltr">Ctrl+V</span>. הכוכב קובע את התמונה על הכרטיס.
+        אפשר להדביק תמונה עם <span dir="ltr">Ctrl+V</span>. הכוכב קובע את התמונה
+        על הכרטיס.
       </p>
-      {photos.length === 0 ? <p className="mt-4 text-sm text-neutral-500">אין תמונות</p> : null}
+      {photos.length === 0 ? (
+        <p className="mt-4 text-sm text-neutral-500">אין תמונות</p>
+      ) : null}
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {photos.map((photo) => (
-          <div key={photo.id} className="overflow-hidden rounded-xl border border-neutral-200">
+          <div
+            key={photo.id}
+            className="overflow-hidden rounded-xl border border-neutral-200"
+          >
             <div className="relative">
               <button
                 type="button"
@@ -770,13 +796,19 @@ function PersonPhotos({
                 aria-label="הגדלת התמונה"
                 onClick={() => setOpenId(photo.id)}
               >
-                <img src={photo.src} alt="" className="aspect-square w-full object-cover" />
+                <img
+                  src={photo.src}
+                  alt=""
+                  className="aspect-square w-full object-cover"
+                />
               </button>
               <button
                 type="button"
                 className="absolute grid size-8 place-items-center rounded-full bg-white/90 shadow disabled:opacity-40"
                 style={{ insetInlineStart: "0.35rem", top: "0.35rem" }}
-                aria-label={photo.thumbnail ? "תמונת הכרטיס" : "קביעה כתמונת הכרטיס"}
+                aria-label={
+                  photo.thumbnail ? "תמונת הכרטיס" : "קביעה כתמונת הכרטיס"
+                }
                 aria-pressed={photo.thumbnail}
                 disabled={busy}
                 onClick={() => {
@@ -805,11 +837,20 @@ function PersonPhotos({
           aria-label="תמונה"
           onClick={() => setOpenId(null)}
         >
-          <img src={open.src} alt="" className="max-h-[80vh] max-w-full rounded-lg object-contain" />
+          <img
+            src={open.src}
+            alt=""
+            className="max-h-[80vh] max-w-full rounded-lg object-contain"
+          />
         </div>
       ) : null}
       {removing ? (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="מחיקת תמונה">
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="מחיקת תמונה"
+        >
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
             <p className="text-sm font-medium">למחוק את התמונה?</p>
             <button
@@ -840,8 +881,18 @@ function PersonPhotos({
 
 function StarIcon({ filled }: { filled: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5" fill={filled ? "#b45309" : "none"} stroke="#b45309" strokeWidth="1.8">
-      <polygon points="12,2.6 14.9,8.7 21.5,9.6 16.7,14.2 17.9,20.8 12,17.6 6.1,20.8 7.3,14.2 2.5,9.6 9.1,8.7" strokeLinejoin="round" />
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className="size-5"
+      fill={filled ? "#b45309" : "none"}
+      stroke="#b45309"
+      strokeWidth="1.8"
+    >
+      <polygon
+        points="12,2.6 14.9,8.7 21.5,9.6 16.7,14.2 17.9,20.8 12,17.6 6.1,20.8 7.3,14.2 2.5,9.6 9.1,8.7"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -852,9 +903,11 @@ function clipboardImage(data: DataTransfer | null) {
     if (file.type.startsWith("image/") && file.size > 0) return file;
   }
   for (const item of data.items) {
-    if (item.kind !== "file" || (item.type && !item.type.startsWith("image/"))) continue;
+    if (item.kind !== "file" || (item.type && !item.type.startsWith("image/")))
+      continue;
     const file = item.getAsFile();
-    if (file && file.size > 0 && (!file.type || file.type.startsWith("image/"))) return file;
+    if (file && file.size > 0 && (!file.type || file.type.startsWith("image/")))
+      return file;
   }
   return null;
 }
@@ -901,18 +954,34 @@ function PersonTreeLink({
     };
   }, [onLoadPeople, sourceId]);
   const treeName = trees.find((tree) => tree.id === linkTree)?.name ?? "";
-  const linkedLabel = people.find((person) => person.id === linkPerson)?.label ?? "";
+  const linkedLabel =
+    people.find((person) => person.id === linkPerson)?.label ?? "";
   const needle = query.trim().toLocaleLowerCase("he");
-  const matches = needle ? people.filter((person) => person.label.toLocaleLowerCase("he").includes(needle)).slice(0, 20) : [];
+  const matches = needle
+    ? people
+        .filter((person) =>
+          person.label.toLocaleLowerCase("he").includes(needle),
+        )
+        .slice(0, 20)
+    : [];
   const chosenTree = trees.find((tree) => tree.id === treeId)?.name ?? "";
   return (
     <div className="grid gap-4">
-      <p className="text-neutral-600">מיזוג מהעץ האחר. האדם, בן או בת הזוג וכל מי שמתחתיו לא מועתקים.</p>
+      <p className="text-neutral-600">
+        מיזוג מהעץ האחר. האדם, בן או בת הזוג וכל מי שמתחתיו לא מועתקים.
+      </p>
       {linked ? (
         <div className="rounded-xl bg-neutral-100 px-3 py-2">
           <p className="font-medium">{linkedLabel || "האדם לא נמצא בעץ"}</p>
-          {treeName ? <p className="mt-1 text-neutral-600">{treeName}</p> : null}
-          <button type="button" className="mt-3 rounded-xl bg-white px-3 py-2 font-medium text-red-700 disabled:opacity-40" disabled={busy} onClick={() => setConfirmUnlink(true)}>
+          {treeName ? (
+            <p className="mt-1 text-neutral-600">{treeName}</p>
+          ) : null}
+          <button
+            type="button"
+            className="mt-3 rounded-xl bg-white px-3 py-2 font-medium text-red-700 disabled:opacity-40"
+            disabled={busy}
+            onClick={() => setConfirmUnlink(true)}
+          >
             ניתוק
           </button>
         </div>
@@ -933,21 +1002,34 @@ function PersonTreeLink({
             >
               <option value="">בחירת עץ</option>
               {trees.map((tree) => (
-                <option key={tree.id} value={tree.id}>{tree.name}</option>
+                <option key={tree.id} value={tree.id}>
+                  {tree.name}
+                </option>
               ))}
             </select>
           </label>
           {treeId ? (
             <label className="block">
               <span className="text-neutral-600">חיפוש אדם</span>
-              <input value={query} onChange={(event) => setQuery(event.target.value)} className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2 outline-none" style={{ fontSize: "1rem" }} aria-label="חיפוש אדם בעץ אחר" />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2 outline-none"
+                style={{ fontSize: "1rem" }}
+                aria-label="חיפוש אדם בעץ אחר"
+              />
             </label>
           ) : null}
           {matches.length > 0 ? (
             <ul className="flex flex-col gap-2">
               {matches.map((person) => (
                 <li key={person.id}>
-                  <button type="button" className="w-full truncate rounded-xl bg-neutral-100 px-3 py-2 text-start disabled:opacity-40" disabled={busy} onClick={() => setPending(person)}>
+                  <button
+                    type="button"
+                    className="w-full truncate rounded-xl bg-neutral-100 px-3 py-2 text-start disabled:opacity-40"
+                    disabled={busy}
+                    onClick={() => setPending(person)}
+                  >
                     {person.label}
                   </button>
                 </li>
@@ -957,10 +1039,18 @@ function PersonTreeLink({
         </>
       )}
       {pending ? (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="מיזוג עץ">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="מיזוג עץ"
+        >
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
             <p className="text-sm font-medium">{`למזג את "${pending.label}" מהעץ "${chosenTree}"?`}</p>
-            <p className="mt-2 text-sm text-neutral-600">תועתק כל המשפחה שמעליו. האדם עצמו, בן או בת הזוג וכל מי שמתחתיו לא יועתקו.</p>
+            <p className="mt-2 text-sm text-neutral-600">
+              תועתק כל המשפחה שמעליו. האדם עצמו, בן או בת הזוג וכל מי שמתחתיו לא
+              יועתקו.
+            </p>
             <button
               type="button"
               className="mt-4 w-full rounded-xl bg-[var(--teal)] py-3 font-medium text-white disabled:opacity-40"
@@ -973,16 +1063,27 @@ function PersonTreeLink({
             >
               מיזוג
             </button>
-            <button type="button" className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700" onClick={() => setPending(null)}>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={() => setPending(null)}
+            >
               ביטול
             </button>
           </div>
         </div>
       ) : null}
       {confirmUnlink ? (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="ניתוק קישור">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ניתוק קישור"
+        >
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
-            <p className="text-sm font-medium">לנתק את הקישור? האנשים שכבר מוזגו יישארו.</p>
+            <p className="text-sm font-medium">
+              לנתק את הקישור? האנשים שכבר מוזגו יישארו.
+            </p>
             <button
               type="button"
               className="mt-4 w-full rounded-xl bg-[var(--teal)] py-3 font-medium text-white disabled:opacity-40"
@@ -994,7 +1095,11 @@ function PersonTreeLink({
             >
               ניתוק
             </button>
-            <button type="button" className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700" onClick={() => setConfirmUnlink(false)}>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={() => setConfirmUnlink(false)}
+            >
               ביטול
             </button>
           </div>
@@ -1157,6 +1262,150 @@ function DateField({
         </span>
       ) : null}
     </label>
+  );
+}
+
+function GedcomAncestorFile({
+  busy,
+  onPreview,
+  onMerge,
+  onError,
+}: {
+  busy: boolean;
+  onPreview: (bytes: Uint8Array) => Promise<TreePersonHit[]> | TreePersonHit[];
+  onMerge: (bytes: Uint8Array, xref: string) => void;
+  onError: (message: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [hits, setHits] = useState<TreePersonHit[]>([]);
+  const [picked, setPicked] = useState<TreePersonHit | null>(null);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+
+  function close() {
+    setHits([]);
+    setPicked(null);
+    setBytes(null);
+  }
+
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".ged,.gedcom,text/plain"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          void file
+            .arrayBuffer()
+            .then(async (buffer) => {
+              const next = new Uint8Array(buffer);
+              const found = await onPreview(next);
+              if (found.length === 0) {
+                onError("האדם לא נמצא בקובץ");
+                return;
+              }
+              setBytes(next);
+              setHits(found.slice(0, 20));
+              setPicked(found.length === 1 ? found[0] : null);
+            })
+            .catch((reason: unknown) => {
+              onError(
+                reason instanceof Error && reason.message
+                  ? reason.message
+                  : "הקובץ אינו קובץ GEDCOM",
+              );
+            });
+        }}
+      />
+      <button
+        type="button"
+        className="rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+        disabled={busy}
+        onClick={() => fileRef.current?.click()}
+      >
+        מיזוג אבות קדמונים
+      </button>
+      {bytes && picked ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="מיזוג אבות מקובץ"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start shadow-xl">
+            <p className="text-sm font-medium">{`למזג את האבות של "${picked.label}" מהקובץ?`}</p>
+            <p className="mt-2 text-sm text-neutral-600">יועתקו רק האבות. פרטי האדם הזה לא ישתנו.</p>
+            <button
+              type="button"
+              className="mt-4 w-full rounded-xl bg-[var(--teal)] py-3 font-medium text-white disabled:opacity-40"
+              disabled={busy}
+              onClick={() => {
+                const file = bytes;
+                const xref = picked.id;
+                close();
+                onMerge(file, xref);
+              }}
+            >
+              מיזוג
+            </button>
+            {hits.length > 1 ? (
+              <button
+                type="button"
+                className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+                onClick={() => setPicked(null)}
+              >
+                בחירה אחרת
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={close}
+            >
+              ביטול
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {bytes && !picked && hits.length > 1 ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="בחירת אדם מהקובץ"
+        >
+          <div className="flex max-h-[80vh] w-full max-w-sm flex-col rounded-2xl bg-white p-4 text-start shadow-xl">
+            <p className="text-sm font-medium">בחירת אדם מהקובץ</p>
+            <p className="mt-2 text-sm text-neutral-600">
+              נמצאו כמה אנשים עם אותו שם. בחרו את האדם בקובץ.
+            </p>
+            <ul className="mt-3 flex min-h-0 flex-col gap-2 overflow-y-auto">
+              {hits.map((hit) => (
+                <li key={hit.id}>
+                  <button
+                    type="button"
+                    className="w-full truncate rounded-xl bg-neutral-100 px-3 py-2 text-start"
+                    onClick={() => setPicked(hit)}
+                  >
+                    {hit.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="mt-3 w-full shrink-0 rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={close}
+            >
+              ביטול
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 

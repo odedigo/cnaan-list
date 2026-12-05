@@ -168,6 +168,31 @@ export function familyAbove(tree: GedcomTree, xref: string): GedcomTree {
   return { people, unions };
 }
 
+export function ancestorsOnly(tree: GedcomTree, xref: string): GedcomTree {
+  const ids = new Set(tree.people.map((person) => person.xref));
+  if (!ids.has(xref)) return { people: [], unions: [] };
+  const rels = relationIndex(tree);
+  const copy = new Set<string>();
+  const queue = [...(rels.get(xref)?.parents ?? [])];
+  while (queue.length > 0) {
+    const id = queue.pop();
+    if (!id || id === xref || copy.has(id) || !ids.has(id)) continue;
+    copy.add(id);
+    queue.push(...(rels.get(id)?.parents ?? []));
+  }
+  const people = tree.people.filter((person) => copy.has(person.xref)).map((person) => ({ ...person, linkTree: "", linkPerson: "" }));
+  const unions: GedcomUnion[] = [];
+  for (const union of tree.unions) {
+    const partnerA = union.partnerA && copy.has(union.partnerA) ? union.partnerA : null;
+    const partnerB = union.partnerB && copy.has(union.partnerB) ? union.partnerB : null;
+    if (!partnerA && !partnerB) continue;
+    const children = union.children.filter((id) => copy.has(id) || id === xref);
+    if (children.length === 0 && !(partnerA && partnerB)) continue;
+    unions.push({ partnerA, partnerB, children, status: union.status });
+  }
+  return { people, unions };
+}
+
 function relationIndex(tree: GedcomTree) {
   const rels = new Map<string, { parents: string[]; spouses: string[]; children: string[] }>();
   const row = (id: string) => {

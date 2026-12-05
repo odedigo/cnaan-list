@@ -7,7 +7,7 @@ import "family-chart/styles/family-chart.css";
 
 import { FamilyPersonSheet, type PersonCard } from "@/components/family-person-sheet";
 import { ChevronIcon, SearchIcon } from "@/components/icons";
-import { familyAbove, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
+import { ancestorsOnly, familyAbove, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
 import type { FamilyPerson, FamilyPhoto, PersonDraft, UnionStatus } from "@/lib/family-trees";
 import { shrinkImage } from "@/lib/images";
 import { lockScreenOrientation } from "@/lib/screen-orientation";
@@ -409,26 +409,48 @@ export function FamilyChartView({
   }, []);
 
   async function linkPerson(person: PersonCard, treeId: string, otherXref: string) {
+    const text = await loadGedcomRef.current(treeId);
+    const other = parseGedcom(new TextEncoder().encode(text));
+    await mergeAbove(person, other, otherXref, { treeId, xref: otherXref });
+  }
+
+  function previewGedcom(person: PersonCard, bytes: Uint8Array) {
+    const other = parseGedcom(bytes);
+    return other.people
+      .filter((item) => sameGedcomPerson(person, item))
+      .map((item) => ({ id: item.xref, label: gedcomPersonLabel(item) }))
+      .sort((left, right) => left.label.localeCompare(right.label, "he"));
+  }
+
+  async function mergeGedcom(person: PersonCard, bytes: Uint8Array, otherXref: string) {
+    const other = parseGedcom(bytes);
+    await mergeAbove(person, other, otherXref, null, ancestorsOnly);
+  }
+
+  async function mergeAbove(person: PersonCard, other: GedcomTree, otherXref: string, link: { treeId: string; xref: string } | null, sliceOf: (tree: GedcomTree, xref: string) => GedcomTree = familyAbove) {
     const chart = chartRef.current;
     const data = chart?.store.getData();
     const row = data?.find((item) => item.id === person.xref && !item.to_add);
     if (!chart || !data || !row) return;
-    const text = await loadGedcomRef.current(treeId);
-    const other = parseGedcom(new TextEncoder().encode(text));
-    if (!other.people.some((item) => item.xref === otherXref)) throw new Error("האדם לא נמצא בעץ");
-    const slice = familyAbove(other, otherXref);
+    if (!other.people.some((item) => item.xref === otherXref)) throw new Error(link ? "האדם לא נמצא בעץ" : "האדם לא נמצא בקובץ");
+    const slice = sliceOf(other, otherXref);
+    if (!link && slice.people.length === 0) throw new Error("אין אבות בקובץ");
     const bringsParents = slice.unions.some((union) => union.children.includes(otherXref) && (union.partnerA || union.partnerB));
     if (bringsParents && row.rels.parents.length > 0) throw new Error("לאדם הזה כבר יש הורים");
+    const keptData = { ...row.data };
+    const keptSpouses = row.rels.spouses.slice();
+    const keptChildren = row.rels.children.slice();
+    const keptParents = row.rels.parents.slice();
     const map = new Map<string, string>([[otherXref, person.xref]]);
     for (const ancestor of slice.people) map.set(ancestor.xref, `@I${crypto.randomUUID().replace(/-/g, "")}@`);
     const stored = Boolean(persistRef.current);
     const cards = slice.people.flatMap((ancestor) => {
       const xref = map.get(ancestor.xref);
-      return xref ? [cardFromGedcom(ancestor, xref, stored)] : [];
+      return xref && xref !== person.xref ? [cardFromGedcom(ancestor, xref, stored)] : [];
     });
     for (const ancestor of slice.people) {
       const xref = map.get(ancestor.xref);
-      if (xref) data.push(datumFromGedcom(ancestor, xref));
+      if (xref && xref !== person.xref) data.push(datumFromGedcom(ancestor, xref));
     }
     let spouses = spousesRef.current;
     for (const union of slice.unions) {
@@ -446,9 +468,16 @@ export function FamilyChartView({
         spouses = tieSpouses(spouses, left, right, union.status, null);
       }
     }
+    if (!link) {
+      Object.assign(row.data, keptData);
+      row.rels.spouses = keptSpouses;
+      row.rels.children = keptChildren;
+      const addedParents = row.rels.parents.filter((id) => !keptParents.includes(id));
+      row.rels.parents = [...keptParents, ...addedParents];
+    }
     recordsRef.current = [
-      ...recordsRef.current.map((item) => (item.xref === person.xref ? { ...item, linkTree: treeId, linkPerson: otherXref } : item)),
-      ...cards,
+      ...recordsRef.current.map((item) => (item.xref === person.xref && link ? { ...item, linkTree: link.treeId, linkPerson: link.xref } : item)),
+      ...cards.filter((card) => card.xref !== person.xref),
     ];
     setRecords(recordsRef.current);
     setPeople((current) => [...current, ...cards.map((card) => ({ id: card.xref, label: labelOf(card) }))]);
@@ -722,6 +751,8 @@ export function FamilyChartView({
           onLoadTreePeople={loadTreePeople}
           onLinkPerson={(treeId, personId) => linkPerson(openPerson, treeId, personId)}
           onUnlinkPerson={() => unlinkPerson(openPerson)}
+          onPreviewGedcom={(bytes) => previewGedcom(openPerson, bytes)}
+          onMergeGedcom={(bytes, xref) => mergeGedcom(openPerson, bytes, xref)}
           onDelete={() => removePerson(openPerson)}
           photos={photos.flatMap((photo) => {
             if (photo.person_xref !== openPerson.xref) return [];
@@ -1047,6 +1078,30 @@ function blobBase64(blob: Blob) {
     reader.onerror = () => reject(new Error("לא ניתן לקרוא את התמונה"));
     reader.readAsDataURL(blob);
   });
+}
+
+function sameGedcomPerson(person: PersonCard, other: GedcomPerson) {
+  const left = personNames(person.given_name, person.surname, person.hebrew_given, person.hebrew_surname);
+  const right = personNames(other.given, other.surname, other.hebrewGiven, other.hebrewSurname);
+  if (![...left].some((name) => right.has(name))) return false;
+  const born = yearOf(person.birth_date);
+  const otherBorn = yearOf(other.birthDate);
+  return !born || !otherBorn || born === otherBorn;
+}
+
+function personNames(given: string, surname: string, hebrewGiven: string, hebrewSurname: string) {
+  const names = new Set<string>();
+  const add = (first: string, last: string) => {
+    const name = `${first ?? ""} ${last ?? ""}`.replace(/\s+/g, " ").trim().toLocaleLowerCase("he");
+    if (name) names.add(name);
+  };
+  add(given, surname);
+  add(hebrewGiven, hebrewSurname);
+  return names;
+}
+
+function yearOf(value: string) {
+  return (value ?? "").match(/(\d{4})/)?.[1] ?? "";
 }
 
 function displayGiven(given: string, hebrew: string) {
