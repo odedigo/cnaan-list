@@ -2,7 +2,7 @@
 
 import { isAccountRole, isUserType } from "@/lib/account-role";
 import { accountSections } from "@/lib/account-sections";
-import { sendManagedPasswordReset, updateManagedAccount } from "@/lib/admin-accounts";
+import { deleteManagedAccount, sendManagedPasswordReset, updateManagedAccount } from "@/lib/admin-accounts";
 
 export async function saveManagedAccount(userId: string, role: string, userType: string, eventReminders: boolean, sections: string[]) {
   if (!isAccountRole(role)) return { error: "תפקיד אינו תקין" };
@@ -12,4 +12,8 @@ export async function saveManagedAccount(userId: string, role: string, userType:
 
 export async function resetManagedPassword(userId: string) {
   return sendManagedPasswordReset(userId);
+}
+
+export async function removeManagedAccount(userId: string) {
+  return deleteManagedAccount(userId);
 }

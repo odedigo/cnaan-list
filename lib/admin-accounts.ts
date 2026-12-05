@@ -92,3 +92,59 @@ export async function sendManagedPasswordReset(userId: string) {
   if (resetError) return { error: "לא ניתן לשלוח קישור לאיפוס הסיסמה" };
   return { ok: true as const, message: "נשלח קישור לאיפוס הסיסמה" };
 }
+
+export async function deleteManagedAccount(userId: string) {
+  const me = await requireAdmin();
+  if (!me) return { error: "אין הרשאה" };
+  if (!hasServiceEnv()) return { error: "השרת לא מוגדר. בדקו את משתני הסביבה." };
+  if (userId === me.id) return { error: "אי אפשר למחוק את החשבון שלך" };
+
+  const admin = createAdminClient();
+  const { data: account, error: accountError } = await admin.from("accounts").select("id").eq("owner_id", userId).maybeSingle();
+  if (accountError) return { error: "לא ניתן למחוק את המשתמש" };
+  if (account?.id) {
+    const images = await removeAccountImages(admin, account.id);
+    if (images.error) return images;
+  }
+
+  const { error } = await admin.auth.admin.deleteUser(userId);
+  if (error) return { error: "לא ניתן למחוק את המשתמש" };
+  return { ok: true as const };
+}
+
+async function removeAccountImages(admin: ReturnType<typeof createAdminClient>, accountId: string) {
+  for (const bucket of ["item-images", "recipe-images"]) {
+    const files = await listStorageFiles(admin, bucket, accountId);
+    for (let index = 0; index < files.length; index += 100) {
+      const { error } = await admin.storage.from(bucket).remove(files.slice(index, index + 100));
+      if (error) return { error: "לא ניתן למחוק את התמונות" };
+    }
+  }
+  return { error: null };
+}
+
+async function listStorageFiles(admin: ReturnType<typeof createAdminClient>, bucket: string, root: string) {
+  const files: string[] = [];
+  const queue = [root];
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const folder = queue.shift() ?? "";
+    if (!folder || seen.has(folder)) continue;
+    seen.add(folder);
+    let offset = 0;
+    for (let page = 0; page < 80; page += 1) {
+      const { data, error } = await admin.storage.from(bucket).list(folder, { limit: 100, offset });
+      if (error) break;
+      const batch = data ?? [];
+      for (const entry of batch) {
+        if (!entry.name || entry.name === ".emptyFolderPlaceholder") continue;
+        const path = `${folder}/${entry.name}`;
+        if (entry.metadata == null) queue.push(path);
+        else files.push(path);
+      }
+      if (batch.length < 100) break;
+      offset += batch.length;
+    }
+  }
+  return files;
+}

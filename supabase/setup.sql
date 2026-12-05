@@ -683,6 +683,9 @@ as $$
 declare
   fallback uuid;
 begin
+  if not exists (select 1 from public.accounts where id = old.account_id) then
+    return old;
+  end if;
   if old.protected then
     raise exception 'default store cannot be deleted';
   end if;
@@ -961,7 +964,7 @@ security invoker
 set search_path = public
 as $$
 begin
-  if old.protected then
+  if old.protected and exists (select 1 from public.accounts where id = old.account_id) then
     raise exception 'favorites category cannot be deleted';
   end if;
   return old;

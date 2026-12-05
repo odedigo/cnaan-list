@@ -5,7 +5,7 @@
 import { useState } from "react";
 import Link from "next/link";
 
-import { resetManagedPassword, saveManagedAccount } from "@/app/actions/admin";
+import { resetManagedPassword, removeManagedAccount, saveManagedAccount } from "@/app/actions/admin";
 import type { AccountRole, ManagedAccount } from "@/lib/account-role";
 import { userTypeOptions } from "@/lib/account-role";
 import { accountSectionOptions, type AccountSection } from "@/lib/account-sections";
@@ -16,6 +16,7 @@ const roles: { value: AccountRole; label: string }[] = [
 ];
 
 export function AdminAccounts({ selfId, accounts }: { selfId: string; accounts: ManagedAccount[] }) {
+  const [rows, setRows] = useState(accounts);
   return (
     <main className="admin-screen">
       <p className="admin-phone">עמוד זה זמין רק במחשב</p>
@@ -40,14 +41,21 @@ export function AdminAccounts({ selfId, accounts }: { selfId: string; accounts: 
               </tr>
             </thead>
             <tbody>
-              {accounts.length === 0 ? (
+              {rows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
                     אין חשבונות
                   </td>
                 </tr>
               ) : (
-                accounts.map((account) => <AccountRow key={account.userId} account={account} self={account.userId === selfId} />)
+                rows.map((account) => (
+                  <AccountRow
+                    key={account.userId}
+                    account={account}
+                    self={account.userId === selfId}
+                    onDeleted={() => setRows((current) => current.filter((row) => row.userId !== account.userId))}
+                  />
+                ))
               )}
             </tbody>
           </table>
@@ -57,12 +65,13 @@ export function AdminAccounts({ selfId, accounts }: { selfId: string; accounts: 
   );
 }
 
-function AccountRow({ account, self }: { account: ManagedAccount; self: boolean }) {
+function AccountRow({ account, self, onDeleted }: { account: ManagedAccount; self: boolean; onDeleted: () => void }) {
   const [role, setRole] = useState(account.role);
   const [userType, setUserType] = useState(account.userType);
   const [eventReminders, setEventReminders] = useState(account.eventReminders);
   const [sections, setSections] = useState<AccountSection[]>(account.sections);
-  const [pending, setPending] = useState<"save" | "reset" | null>(null);
+  const [pending, setPending] = useState<"save" | "reset" | "delete" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState("");
   const [ok, setOk] = useState(false);
 
@@ -91,6 +100,28 @@ function AccountRow({ account, self }: { account: ManagedAccount; self: boolean 
     } catch {
       setOk(false);
       setMessage("לא ניתן לשלוח קישור לאיפוס הסיסמה");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function remove() {
+    setPending("delete");
+    setMessage("");
+    try {
+      const result = await removeManagedAccount(account.userId);
+      if (result.error) {
+        setOk(false);
+        setMessage(result.error);
+        setConfirming(false);
+        return;
+      }
+      setConfirming(false);
+      onDeleted();
+    } catch {
+      setOk(false);
+      setConfirming(false);
+      setMessage("לא ניתן למחוק את המשתמש");
     } finally {
       setPending(null);
     }
@@ -179,8 +210,42 @@ function AccountRow({ account, self }: { account: ManagedAccount; self: boolean 
           >
             {pending === "reset" ? "שולח…" : "איפוס סיסמה"}
           </button>
+          {self ? null : (
+            <button
+              type="button"
+              disabled={pending !== null}
+              onClick={() => setConfirming(true)}
+              className="rounded-lg border border-red-200 px-3 py-2 text-red-700 disabled:opacity-60"
+            >
+              מחיקה
+            </button>
+          )}
         </div>
         {message ? <p className={`mt-2 text-xs ${ok ? "text-neutral-600" : "text-red-600"}`}>{message}</p> : null}
+        {confirming ? (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="מחיקת משתמש">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
+              <p className="text-sm font-medium">{`למחוק את "${account.username}" ואת כל הנתונים שלו?`}</p>
+              <p className="mt-2 text-sm text-neutral-600">הרשימות, המתכונים, העצים והתמונות יימחקו. אי אפשר לבטל.</p>
+              <button
+                type="button"
+                className="mt-4 w-full rounded-xl bg-red-600 py-3 font-medium text-white disabled:opacity-40"
+                disabled={pending !== null}
+                onClick={() => void remove()}
+              >
+                {pending === "delete" ? "מוחק…" : "מחיקה"}
+              </button>
+              <button
+                type="button"
+                className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+                disabled={pending !== null}
+                onClick={() => setConfirming(false)}
+              >
+                ביטול
+              </button>
+            </div>
+          </div>
+        ) : null}
       </td>
     </tr>
   );
