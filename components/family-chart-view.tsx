@@ -75,6 +75,7 @@ export function FamilyChartView({
   onCommit,
   otherTrees,
   onLoadGedcom,
+  onSaveGedcom,
   onLoadPhotos,
   onAddPhoto,
   onSetThumbnail,
@@ -93,6 +94,7 @@ export function FamilyChartView({
   onCommit?: (text: string) => Promise<void>;
   otherTrees: { id: string; name: string }[];
   onLoadGedcom: (treeId: string) => Promise<string>;
+  onSaveGedcom: (treeId: string, text: string) => Promise<void>;
   onLoadPhotos: (treeId: string) => Promise<FamilyPhoto[]>;
   onAddPhoto: (xref: string, contentType: string, data: string, thumbnail: boolean) => Promise<FamilyPhoto>;
   onSetThumbnail: (xref: string, photoId: string) => Promise<void>;
@@ -104,6 +106,7 @@ export function FamilyChartView({
   const bytesRef = useRef(bytes);
   const persistRef = useRef(onCommit);
   const loadGedcomRef = useRef(onLoadGedcom);
+  const saveGedcomRef = useRef(onSaveGedcom);
   const loadPhotosRef = useRef(onLoadPhotos);
   const addPhotoRef = useRef(onAddPhoto);
   const setThumbnailRef = useRef(onSetThumbnail);
@@ -113,6 +116,7 @@ export function FamilyChartView({
   const focusRef = useRef(focusXref ?? "");
   const openLinkedRef = useRef(onOpenLinkedTree);
   loadGedcomRef.current = onLoadGedcom;
+  saveGedcomRef.current = onSaveGedcom;
   loadPhotosRef.current = onLoadPhotos;
   addPhotoRef.current = onAddPhoto;
   setThumbnailRef.current = onSetThumbnail;
@@ -241,7 +245,11 @@ export function FamilyChartView({
           const target = event.target;
           if (target instanceof Element && target.closest(".tree-link")) {
             const linked = recordsRef.current.find((row) => row.xref === datum.data.id);
-            if (linked?.linkTree && linked.linkPerson) openLinkedRef.current?.(linked.linkTree, linked.linkPerson, linked.xref);
+            if (linked?.linkTree && linked.linkPerson) {
+              void followLink(linked).catch((reason: unknown) => {
+                setDrawError(reason instanceof Error && reason.message ? reason.message : "לא ניתן לשמור את הקישור");
+              });
+            }
             return;
           }
           if (target instanceof Element && target.closest(".mini-tree")) {
@@ -429,17 +437,76 @@ export function FamilyChartView({
   }, []);
 
   async function linkPerson(person: PersonCard, treeId: string, otherXref: string, importAncestors: boolean) {
+    const homeId = sourceKeyRef.current;
     const text = await loadGedcomRef.current(treeId);
     const other = parseGedcom(new TextEncoder().encode(text));
     if (!other.people.some((item) => item.xref === otherXref)) throw new Error("האדם לא נמצא בעץ");
+    const previousTree = person.linkTree;
+    const previousXref = person.linkPerson;
     if (!importAncestors) {
+      const snapshot = recordsRef.current;
       recordsRef.current = recordsRef.current.map((item) => (item.xref === person.xref ? { ...item, linkTree: treeId, linkPerson: otherXref } : item));
       setRecords(recordsRef.current);
-      await commit();
+      try {
+        await writeMutualLink(homeId, person.xref, treeId, otherXref, previousTree, previousXref);
+        await commit();
+      } catch (reason) {
+        recordsRef.current = snapshot;
+        setRecords(snapshot);
+        throw reason;
+      }
       chartRef.current?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
       return;
     }
     await mergeAbove(person, other, otherXref, { treeId, xref: otherXref });
+    await writeMutualLink(homeId, person.xref, treeId, otherXref, previousTree, previousXref);
+  }
+
+  async function followLink(person: PersonCard) {
+    const treeId = person.linkTree;
+    const xref = person.linkPerson;
+    if (!treeId || !xref) return;
+    await writeMutualLink(sourceKeyRef.current, person.xref, treeId, xref, treeId, xref);
+    openLinkedRef.current?.(treeId, xref, person.xref);
+  }
+
+  async function writeMutualLink(homeId: string, homeXref: string, otherId: string, otherXref: string, previousTree: string, previousXref: string) {
+    if (!homeId || !otherId || !otherXref) return;
+    if (previousTree && previousXref && (previousTree !== otherId || previousXref !== otherXref)) {
+      await clearBackLink(previousTree, previousXref, homeId, homeXref);
+    }
+    await pointLink(otherId, otherXref, homeId, homeXref);
+  }
+
+  async function pointLink(treeId: string, xref: string, linkTree: string, linkPerson: string) {
+    if (!treeId || !xref || treeId === sourceKeyRef.current) return;
+    const parsed = parseGedcom(new TextEncoder().encode(await loadGedcomRef.current(treeId)));
+    const target = parsed.people.find((item) => item.xref === xref);
+    if (!target) throw new Error("האדם לא נמצא בעץ");
+    if (target.linkTree && target.linkPerson && (target.linkTree !== linkTree || target.linkPerson !== linkPerson)) {
+      await clearBackLink(target.linkTree, target.linkPerson, treeId, xref);
+    }
+    if ((target.linkTree ?? "") === linkTree && (target.linkPerson ?? "") === linkPerson) return;
+    target.linkTree = linkTree;
+    target.linkPerson = linkPerson;
+    await saveGedcomRef.current(treeId, gedcomText(parsed));
+  }
+
+  async function clearBackLink(treeId: string, xref: string, expectTree: string, expectPerson: string) {
+    if (!treeId || !xref || !expectTree || !expectPerson) return;
+    if (treeId === sourceKeyRef.current) {
+      const row = recordsRef.current.find((item) => item.xref === xref);
+      if (!row || row.linkTree !== expectTree || row.linkPerson !== expectPerson) return;
+      recordsRef.current = recordsRef.current.map((item) => (item.xref === xref ? { ...item, linkTree: "", linkPerson: "" } : item));
+      setRecords(recordsRef.current);
+      return;
+    }
+    const parsed = parseGedcom(new TextEncoder().encode(await loadGedcomRef.current(treeId)));
+    const target = parsed.people.find((item) => item.xref === xref);
+    if (!target || target.linkTree !== expectTree || target.linkPerson !== expectPerson) return;
+    target.linkTree = "";
+    target.linkPerson = "";
+    await saveGedcomRef.current(treeId, gedcomText(parsed));
   }
 
   function previewGedcom(person: PersonCard, bytes: Uint8Array) {
@@ -517,9 +584,12 @@ export function FamilyChartView({
   }
 
   async function unlinkPerson(person: PersonCard) {
+    const otherTree = person.linkTree;
+    const otherXref = person.linkPerson;
     recordsRef.current = recordsRef.current.map((item) => (item.xref === person.xref ? { ...item, linkTree: "", linkPerson: "" } : item));
     setRecords(recordsRef.current);
     await commit();
+    if (otherTree && otherXref) await clearBackLink(otherTree, otherXref, sourceKeyRef.current, person.xref);
     chartRef.current?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
   }
 
@@ -788,7 +858,7 @@ export function FamilyChartView({
           onLoadTreePeople={loadTreePeople}
           onLinkPerson={(treeId, personId, importAncestors) => linkPerson(openPerson, treeId, personId, importAncestors)}
           onUnlinkPerson={() => unlinkPerson(openPerson)}
-          onOpenLink={onOpenLinkedTree ? (treeId, xref) => onOpenLinkedTree(treeId, xref, openPerson.xref) : undefined}
+          onOpenLink={(treeId, xref) => followLink({ ...openPerson, linkTree: treeId, linkPerson: xref })}
           onPreviewGedcom={(bytes) => previewGedcom(openPerson, bytes)}
           onMergeGedcom={(bytes, xref) => mergeGedcom(openPerson, bytes, xref)}
           onDelete={() => removePerson(openPerson)}

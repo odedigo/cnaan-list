@@ -80,7 +80,7 @@ export function FamilyPersonSheet({
   onLoadTreePeople: (treeId: string) => Promise<TreePersonHit[]>;
   onLinkPerson: (treeId: string, personId: string, importAncestors: boolean) => Promise<void>;
   onUnlinkPerson: () => Promise<void>;
-  onOpenLink?: (treeId: string, xref: string) => void;
+  onOpenLink?: (treeId: string, xref: string) => Promise<void> | void;
   onPreviewGedcom: (
     bytes: Uint8Array,
   ) => Promise<TreePersonHit[]> | TreePersonHit[];
@@ -509,7 +509,7 @@ export function FamilyPersonSheet({
                 addRelative(() => onLinkPerson(treeId, personId, importAncestors))
               }
               onUnlink={() => addRelative(onUnlinkPerson)}
-              onOpen={onOpenLink}
+              onOpen={onOpenLink ? (treeId, xref) => addRelative(() => Promise.resolve(onOpenLink(treeId, xref))) : undefined}
             />
           ) : null}
           {tab === "note" ? (
@@ -932,7 +932,7 @@ function PersonTreeLink({
   onLoadPeople: (treeId: string) => Promise<TreePersonHit[]>;
   onLink: (treeId: string, personId: string, importAncestors: boolean) => void;
   onUnlink: () => void;
-  onOpen?: (treeId: string, xref: string) => void;
+  onOpen?: (treeId: string, xref: string) => Promise<void> | void;
 }) {
   const [treeId, setTreeId] = useState("");
   const [people, setPeople] = useState<TreePersonHit[]>([]);

@@ -441,6 +441,10 @@ export function TreesPage({ active }: { active: boolean }) {
           }}
           otherTrees={trees.filter((row) => row.id !== tree.id).map((row) => ({ id: row.id, name: row.name }))}
           onLoadGedcom={(id) => loadFamilyGedcom(supabase, id)}
+          onSaveGedcom={async (id, text) => {
+            await saveFamilyGedcom(supabase, id, text);
+            if (id === tree.id) setGedcom(text);
+          }}
           onLoadPhotos={(id) => loadFamilyPhotos(supabase, id)}
           onAddPhoto={(xref, contentType, data, thumbnail) => addFamilyPhoto(supabase, tree.id, xref, contentType, data, thumbnail)}
           onSetThumbnail={(xref, photoId) => setFamilyPhotoThumbnail(supabase, tree.id, xref, photoId)}
