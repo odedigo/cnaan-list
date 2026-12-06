@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "family-chart/styles/family-chart.css";
 
 import { FamilyPersonSheet, type PersonCard } from "@/components/family-person-sheet";
-import { ChevronIcon, SearchIcon } from "@/components/icons";
+import { ChevronIcon, HomeIcon, SearchIcon } from "@/components/icons";
 import { ancestorsOnly, familyAbove, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
 import type { FamilyPerson, FamilyPhoto, PersonDraft, UnionStatus } from "@/lib/family-trees";
 import { shrinkImage } from "@/lib/images";
@@ -69,6 +69,9 @@ export function FamilyChartView({
   loading,
   error,
   onBack,
+  onHome,
+  focusXref,
+  onOpenLinkedTree,
   onCommit,
   otherTrees,
   onLoadGedcom,
@@ -84,6 +87,9 @@ export function FamilyChartView({
   loading: boolean;
   error: string;
   onBack: () => void;
+  onHome?: () => void;
+  focusXref?: string | null;
+  onOpenLinkedTree?: (treeId: string, xref: string, fromXref: string) => void;
   onCommit?: (text: string) => Promise<void>;
   otherTrees: { id: string; name: string }[];
   onLoadGedcom: (treeId: string) => Promise<string>;
@@ -104,6 +110,8 @@ export function FamilyChartView({
   const deletePhotoRef = useRef(onDeletePhoto);
   const deletePhotosRef = useRef(onDeletePersonPhotos);
   const sourceKeyRef = useRef(sourceKey);
+  const focusRef = useRef(focusXref ?? "");
+  const openLinkedRef = useRef(onOpenLinkedTree);
   loadGedcomRef.current = onLoadGedcom;
   loadPhotosRef.current = onLoadPhotos;
   addPhotoRef.current = onAddPhoto;
@@ -111,6 +119,8 @@ export function FamilyChartView({
   deletePhotoRef.current = onDeletePhoto;
   deletePhotosRef.current = onDeletePersonPhotos;
   sourceKeyRef.current = sourceKey;
+  focusRef.current = focusXref ?? "";
+  openLinkedRef.current = onOpenLinkedTree;
   const recordsRef = useRef<PersonCard[]>([]);
   const spousesRef = useRef<Record<string, SpouseTie[]>>({});
   const openCardRef = useRef<(xref: string) => void>(() => {});
@@ -224,8 +234,16 @@ export function FamilyChartView({
           const icon = card.querySelector(".person-icon svg");
           if (inner instanceof HTMLElement) inner.style.backgroundColor = color;
           if (icon instanceof SVGElement) icon.style.backgroundColor = color;
+          const linked = recordsRef.current.find((row) => row.xref === id);
+          card.querySelector(".tree-link")?.remove();
+          if (linked?.linkTree && linked.linkPerson) card.insertAdjacentHTML("beforeend", treeLinkHandle());
         }).setOnCardClick((event: MouseEvent, datum: { data: { id: string } }) => {
           const target = event.target;
+          if (target instanceof Element && target.closest(".tree-link")) {
+            const linked = recordsRef.current.find((row) => row.xref === datum.data.id);
+            if (linked?.linkTree && linked.linkPerson) openLinkedRef.current?.(linked.linkTree, linked.linkPerson, linked.xref);
+            return;
+          }
           if (target instanceof Element && target.closest(".mini-tree")) {
             const previous = chart.store.getMainId();
             const next = datum.data.id;
@@ -246,6 +264,8 @@ export function FamilyChartView({
           paintSpouseLinks(box.current, spousesRef.current);
         });
         chartRef.current = chart;
+        const focus = focusRef.current;
+        if (focus && data.some((person) => person.id === focus)) chart.updateMainId(focus);
         chart.updateTree({ initial: true });
       })
       .catch((reason: unknown) => {
@@ -408,9 +428,17 @@ export function FamilyChartView({
       .sort((left, right) => left.label.localeCompare(right.label, "he"));
   }, []);
 
-  async function linkPerson(person: PersonCard, treeId: string, otherXref: string) {
+  async function linkPerson(person: PersonCard, treeId: string, otherXref: string, importAncestors: boolean) {
     const text = await loadGedcomRef.current(treeId);
     const other = parseGedcom(new TextEncoder().encode(text));
+    if (!other.people.some((item) => item.xref === otherXref)) throw new Error("האדם לא נמצא בעץ");
+    if (!importAncestors) {
+      recordsRef.current = recordsRef.current.map((item) => (item.xref === person.xref ? { ...item, linkTree: treeId, linkPerson: otherXref } : item));
+      setRecords(recordsRef.current);
+      await commit();
+      chartRef.current?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
+      return;
+    }
     await mergeAbove(person, other, otherXref, { treeId, xref: otherXref });
   }
 
@@ -492,6 +520,7 @@ export function FamilyChartView({
     recordsRef.current = recordsRef.current.map((item) => (item.xref === person.xref ? { ...item, linkTree: "", linkPerson: "" } : item));
     setRecords(recordsRef.current);
     await commit();
+    chartRef.current?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
   }
 
   async function removeAncestors(person: PersonCard) {
@@ -640,18 +669,26 @@ export function FamilyChartView({
 
   return (
     <div dir="rtl" className="fixed inset-0 z-[80] flex flex-col bg-[var(--cream)] text-neutral-900" role="dialog" aria-modal="true" aria-label={name}>
-      <button
-        type="button"
-        className="absolute top-3 z-30 grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
-        style={{ insetInlineStart: "0.75rem" }}
-        aria-label="חזרה"
-        onClick={() => {
-          lockScreenOrientation("portrait");
-          onBack();
-        }}
-      >
-        <ChevronIcon className="size-6 rotate-90" />
-      </button>
+      <div className="absolute top-3 z-30 flex gap-2" style={{ insetInlineStart: "0.75rem" }}>
+        <button
+          type="button"
+          className="grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
+          aria-label="חזרה"
+          onClick={onBack}
+        >
+          <ChevronIcon className="size-6 rotate-90" />
+        </button>
+        {onHome ? (
+          <button
+            type="button"
+            className="grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
+            aria-label="לרשימת העצים"
+            onClick={onHome}
+          >
+            <HomeIcon className="size-6" />
+          </button>
+        ) : null}
+      </div>
       {trail.length > 0 ? (
         <button
           type="button"
@@ -730,7 +767,7 @@ export function FamilyChartView({
       {error || drawError ? <p className="mx-3 mt-16 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error || drawError}</p> : null}
       {loading ? <p className="px-6 pt-16 text-center text-neutral-500">טוען…</p> : null}
       {!loading && empty ? <p className="px-6 pt-16 text-center text-neutral-500">אין אנשים בקובץ</p> : null}
-      <style>{".f3 path.link, .f3 path.loose-link, .f3 .mini-tree line { stroke: #000; fill: none; } .f3 path.spouse-married { stroke: #1f7a4d; stroke-width: 2.5px; } .f3 path.spouse-divorced { stroke: #c0392b; stroke-width: 2.5px; } .f3 path.spouse-widowed { stroke: #6d28d9; stroke-width: 2.5px; } .f3 path.spouse-separated { stroke: #d97706; stroke-width: 2.5px; } .f3 path.spouse-partner { stroke: #2563eb; stroke-width: 2.5px; } .f3 div.card.card-deceased .card-inner { border: 3px solid #000; } .f3 div.card.card-spouse.card-male .card-inner, .f3 div.card.card-spouse.card-male .person-icon svg { background-color: #b4d3b1 !important; } .f3 div.card.card-spouse.card-female .card-inner, .f3 div.card.card-spouse.card-female .person-icon svg { background-color: #d7b6bc !important; } .f3 div.card-image-rect { width: 200px; min-width: 200px; max-width: 200px; overflow: hidden; } .f3 div.card-image-rect div.card-label { min-width: 0; flex: 1; height: auto; direction: rtl; text-align: center; align-items: center; } .f3 div.card-image-rect div.card-label > div { width: 100%; text-align: center; } .f3 div.card-image-rect div.card-label > div:nth-child(2) { direction: ltr; unicode-bidi: isolate; } .f3 div.card-image-rect img { width: 70px; height: 70px; padding: 0; margin-right: 10px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; }"}</style>
+      <style>{".f3 path.link, .f3 path.loose-link, .f3 .mini-tree line { stroke: #000; fill: none; } .f3 path.spouse-married { stroke: #1f7a4d; stroke-width: 2.5px; } .f3 path.spouse-divorced { stroke: #c0392b; stroke-width: 2.5px; } .f3 path.spouse-widowed { stroke: #6d28d9; stroke-width: 2.5px; } .f3 path.spouse-separated { stroke: #d97706; stroke-width: 2.5px; } .f3 path.spouse-partner { stroke: #2563eb; stroke-width: 2.5px; } .f3 div.card.card-deceased .card-inner { border: 3px solid #000; } .f3 div.card.card-spouse.card-male .card-inner, .f3 div.card.card-spouse.card-male .person-icon svg { background-color: #b4d3b1 !important; } .f3 div.card.card-spouse.card-female .card-inner, .f3 div.card.card-spouse.card-female .person-icon svg { background-color: #d7b6bc !important; } .f3 div.card-image-rect { width: 200px; min-width: 200px; max-width: 200px; overflow: hidden; } .f3 div.card-image-rect div.card-label { min-width: 0; flex: 1; height: auto; direction: rtl; text-align: center; align-items: center; } .f3 div.card-image-rect div.card-label > div { width: 100%; text-align: center; } .f3 div.card-image-rect div.card-label > div:nth-child(2) { direction: ltr; unicode-bidi: isolate; } .f3 div.card-image-rect img { width: 70px; height: 70px; padding: 0; margin-right: 10px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; } .f3 div.tree-link { position: absolute; top: -15px; left: -2px; z-index: 2; } .f3 div.tree-link svg { width: 44px; height: 25px; display: block; }"}</style>
       <div ref={box} dir="ltr" className="f3 relative min-h-0 flex-1 overflow-hidden" style={{ width: "100%", background: "var(--cream)", color: "#171717" }} />
       {openPerson ? (
         <FamilyPersonSheet
@@ -749,8 +786,9 @@ export function FamilyChartView({
           onRemoveAncestors={() => removeAncestors(openPerson)}
           otherTrees={otherTrees}
           onLoadTreePeople={loadTreePeople}
-          onLinkPerson={(treeId, personId) => linkPerson(openPerson, treeId, personId)}
+          onLinkPerson={(treeId, personId, importAncestors) => linkPerson(openPerson, treeId, personId, importAncestors)}
           onUnlinkPerson={() => unlinkPerson(openPerson)}
+          onOpenLink={onOpenLinkedTree ? (treeId, xref) => onOpenLinkedTree(treeId, xref, openPerson.xref) : undefined}
           onPreviewGedcom={(bytes) => previewGedcom(openPerson, bytes)}
           onMergeGedcom={(bytes, xref) => mergeGedcom(openPerson, bytes, xref)}
           onDelete={() => removePerson(openPerson)}
@@ -1102,6 +1140,10 @@ function personNames(given: string, surname: string, hebrewGiven: string, hebrew
 
 function yearOf(value: string) {
   return (value ?? "").match(/(\d{4})/)?.[1] ?? "";
+}
+
+function treeLinkHandle() {
+  return `<div class="tree-link" aria-label="פתיחת העץ המקושר"><svg viewBox="0 0 44 25" aria-hidden="true"><line x1="22" y1="16" x2="22" y2="25" stroke="#000" /><rect x="2" y="1" width="40" height="15" rx="4" fill="#e0b15a" /><path d="M16 8.5h9M21 5.2l4.2 3.3L21 11.8" fill="none" stroke="#3a2a10" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></div>`;
 }
 
 function displayGiven(given: string, hebrew: string) {

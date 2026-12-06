@@ -39,6 +39,7 @@ export function TreesPage({ active }: { active: boolean }) {
   const [trees, setTrees] = useState<FamilyTree[]>([]);
   const [ready, setReady] = useState(false);
   const [treeId, setTreeId] = useState<string | null>(null);
+  const [focusXref, setFocusXref] = useState<string | null>(null);
   const [gedcom, setGedcom] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<NamePrompt | null>(null);
@@ -47,7 +48,7 @@ export function TreesPage({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
-  const [, setTreeDepth] = useState(0);
+  const [treeDepth, setTreeDepth] = useState(0);
   const [pickingTrees, setPickingTrees] = useState(false);
   const [pickedTrees, setPickedTrees] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -79,9 +80,13 @@ export function TreesPage({ active }: { active: boolean }) {
       if (window.location.pathname !== "/trees") return;
       const entry = readTreeHistory(window.history.state);
       setTreeId(entry?.treeId ?? null);
+      setFocusXref(entry?.focus ?? null);
       setTreeDepth(entry?.depth ?? 0);
       setMenuId(null);
-      if (!readTreeHistory(window.history.state)?.treeId) window.scrollTo(0, indexScroll.current);
+      if (!entry?.treeId) {
+        lockScreenOrientation("portrait");
+        window.scrollTo(0, indexScroll.current);
+      }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -124,6 +129,7 @@ export function TreesPage({ active }: { active: boolean }) {
     setError("");
     setMenuId(null);
     setTreeDepth(0);
+    setFocusXref(null);
     indexScroll.current = window.scrollY;
     replaceAppHistory("/trees", { cnaanTree: { treeId: null } });
     pushAppHistory("/trees", { cnaanTree: { treeId: id, depth: 0 } });
@@ -135,7 +141,37 @@ export function TreesPage({ active }: { active: boolean }) {
       window.history.back();
       return;
     }
+    lockScreenOrientation("portrait");
     setTreeId(null);
+    setFocusXref(null);
+  }
+
+  function openLinkedTree(nextTreeId: string, xref: string, fromXref: string) {
+    if (!trees.some((row) => row.id === nextTreeId)) {
+      setError("העץ לא נמצא");
+      return;
+    }
+    const current = readTreeHistory(window.history.state);
+    const depth = (current?.depth ?? 0) + 1;
+    replaceAppHistory("/trees", { cnaanTree: { treeId: current?.treeId ?? treeId, depth: current?.depth ?? 0, focus: fromXref } });
+    pushAppHistory("/trees", { cnaanTree: { treeId: nextTreeId, depth, focus: xref } });
+    setError("");
+    setMenuId(null);
+    setTreeDepth(depth);
+    setFocusXref(xref);
+    setTreeId(nextTreeId);
+  }
+
+  function home() {
+    const depth = readTreeHistory(window.history.state)?.depth ?? treeDepth;
+    if (depth > 0) {
+      window.history.go(-(depth + 1));
+      return;
+    }
+    lockScreenOrientation("portrait");
+    setTreeId(null);
+    setFocusXref(null);
+    setTreeDepth(0);
   }
 
   async function run<T>(action: () => Promise<T>) {
@@ -396,6 +432,9 @@ export function TreesPage({ active }: { active: boolean }) {
           loading={gedcom === null && !error}
           error={error}
           onBack={back}
+          onHome={treeDepth > 0 ? home : undefined}
+          focusXref={focusXref}
+          onOpenLinkedTree={openLinkedTree}
           onCommit={async (text) => {
             await saveFamilyGedcom(supabase, tree.id, text);
             setGedcom(text);
@@ -455,11 +494,12 @@ function ConfirmDialog({ body, onClose, onConfirm }: { body: string; onClose: ()
 
 function readTreeHistory(state: unknown) {
   if (!state || typeof state !== "object" || !("cnaanTree" in state)) return null;
-  const entry = (state as { cnaanTree?: { treeId?: unknown; depth?: unknown } }).cnaanTree;
+  const entry = (state as { cnaanTree?: { treeId?: unknown; depth?: unknown; focus?: unknown } }).cnaanTree;
   if (!entry || typeof entry !== "object") return null;
   return {
     treeId: typeof entry.treeId === "string" ? entry.treeId : null,
     depth: typeof entry.depth === "number" && entry.depth > 0 ? entry.depth : 0,
+    focus: typeof entry.focus === "string" ? entry.focus : null,
   };
 }
 

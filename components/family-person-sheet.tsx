@@ -50,6 +50,7 @@ export function FamilyPersonSheet({
   onLoadTreePeople,
   onLinkPerson,
   onUnlinkPerson,
+  onOpenLink,
   onPreviewGedcom,
   onMergeGedcom,
   onDelete,
@@ -77,8 +78,9 @@ export function FamilyPersonSheet({
   onRemoveAncestors?: () => Promise<void>;
   otherTrees: TreeChoice[];
   onLoadTreePeople: (treeId: string) => Promise<TreePersonHit[]>;
-  onLinkPerson: (treeId: string, personId: string) => Promise<void>;
+  onLinkPerson: (treeId: string, personId: string, importAncestors: boolean) => Promise<void>;
   onUnlinkPerson: () => Promise<void>;
+  onOpenLink?: (treeId: string, xref: string) => void;
   onPreviewGedcom: (
     bytes: Uint8Array,
   ) => Promise<TreePersonHit[]> | TreePersonHit[];
@@ -503,10 +505,11 @@ export function FamilyPersonSheet({
               trees={otherTrees}
               busy={busy}
               onLoadPeople={onLoadTreePeople}
-              onLink={(treeId, personId) =>
-                addRelative(() => onLinkPerson(treeId, personId))
+              onLink={(treeId, personId, importAncestors) =>
+                addRelative(() => onLinkPerson(treeId, personId, importAncestors))
               }
               onUnlink={() => addRelative(onUnlinkPerson)}
+              onOpen={onOpenLink}
             />
           ) : null}
           {tab === "note" ? (
@@ -920,20 +923,23 @@ function PersonTreeLink({
   onLoadPeople,
   onLink,
   onUnlink,
+  onOpen,
 }: {
   linkTree: string;
   linkPerson: string;
   trees: TreeChoice[];
   busy: boolean;
   onLoadPeople: (treeId: string) => Promise<TreePersonHit[]>;
-  onLink: (treeId: string, personId: string) => void;
+  onLink: (treeId: string, personId: string, importAncestors: boolean) => void;
   onUnlink: () => void;
+  onOpen?: (treeId: string, xref: string) => void;
 }) {
   const [treeId, setTreeId] = useState("");
   const [people, setPeople] = useState<TreePersonHit[]>([]);
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<TreePersonHit | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [importAncestors, setImportAncestors] = useState(true);
   const linked = Boolean(linkTree && linkPerson);
   const sourceId = linked ? linkTree : treeId;
   useEffect(() => {
@@ -967,14 +973,21 @@ function PersonTreeLink({
   const chosenTree = trees.find((tree) => tree.id === treeId)?.name ?? "";
   return (
     <div className="grid gap-4">
-      <p className="text-neutral-600">
-        מיזוג מהעץ האחר. האדם, בן או בת הזוג וכל מי שמתחתיו לא מועתקים.
-      </p>
       {linked ? (
         <div className="rounded-xl bg-neutral-100 px-3 py-2">
           <p className="font-medium">{linkedLabel || "האדם לא נמצא בעץ"}</p>
           {treeName ? (
             <p className="mt-1 text-neutral-600">{treeName}</p>
+          ) : null}
+          {onOpen ? (
+            <button
+              type="button"
+              className="mt-3 rounded-xl bg-white px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+              disabled={busy}
+              onClick={() => onOpen(linkTree, linkPerson)}
+            >
+              פתיחת העץ
+            </button>
           ) : null}
           <button
             type="button"
@@ -989,6 +1002,20 @@ function PersonTreeLink({
         <p className="text-neutral-500">אין עץ אחר</p>
       ) : (
         <>
+          <label className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              className="size-5 accent-[var(--teal)]"
+              checked={importAncestors}
+              onChange={(event) => setImportAncestors(event.target.checked)}
+            />
+            <span>ייבוא האבות לעץ הזה</span>
+          </label>
+          <p className="text-neutral-600">
+            {importAncestors
+              ? "מיזוג מהעץ האחר. האדם, בן או בת הזוג וכל מי שמתחתיו לא מועתקים."
+              : "קישור בלבד. הפתיחה עוברת לעץ האחר על האדם הזה, וחזרה מחזירה לכאן."}
+          </p>
           <label className="block">
             <span className="text-neutral-600">עץ אחר</span>
             <select
@@ -1046,10 +1073,15 @@ function PersonTreeLink({
           aria-label="מיזוג עץ"
         >
           <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
-            <p className="text-sm font-medium">{`למזג את "${pending.label}" מהעץ "${chosenTree}"?`}</p>
+            <p className="text-sm font-medium">
+              {importAncestors
+                ? `למזג את "${pending.label}" מהעץ "${chosenTree}"?`
+                : `לשמור קישור אל "${pending.label}" בעץ "${chosenTree}"?`}
+            </p>
             <p className="mt-2 text-sm text-neutral-600">
-              תועתק כל המשפחה שמעליו. האדם עצמו, בן או בת הזוג וכל מי שמתחתיו לא
-              יועתקו.
+              {importAncestors
+                ? "תועתק כל המשפחה שמעליו. האדם עצמו, בן או בת הזוג וכל מי שמתחתיו לא יועתקו."
+                : "העץ האחר ייפתח על האדם הזה. חזרה תחזיר לעץ הזה."}
             </p>
             <button
               type="button"
@@ -1057,11 +1089,12 @@ function PersonTreeLink({
               disabled={busy}
               onClick={() => {
                 const personId = pending.id;
+                const copyAncestors = importAncestors;
                 setPending(null);
-                void onLink(treeId, personId);
+                void onLink(treeId, personId, copyAncestors);
               }}
             >
-              מיזוג
+              {importAncestors ? "מיזוג" : "קישור"}
             </button>
             <button
               type="button"
