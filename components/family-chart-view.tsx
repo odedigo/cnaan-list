@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "family-chart/styles/family-chart.css";
 
 import { FamilyPersonSheet, type PersonCard } from "@/components/family-person-sheet";
-import { ChevronIcon, HomeIcon, SearchIcon } from "@/components/icons";
+import { ChevronIcon, HomeIcon, SearchIcon, TreeIcon } from "@/components/icons";
 import { ancestorsOnly, familyAbove, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
 import type { FamilyPerson, FamilyPhoto, PersonDraft, UnionStatus } from "@/lib/family-trees";
 import { shrinkImage } from "@/lib/images";
@@ -42,7 +42,7 @@ type TreeNode = { x?: number; y?: number; _x?: number; _y?: number; depth?: numb
 
 type ChartJump = {
   updateMainId: (id: string) => void;
-  updateTree: (props: { initial: boolean; tree_position: "main_to_middle" | "inherit"; transition_time: number }) => void;
+  updateTree: (props: { initial?: boolean; tree_position?: "main_to_middle" | "inherit" | "fit"; transition_time?: number }) => void;
   setCardXSpacing: (value: number) => void;
   setCardYSpacing: (value: number) => void;
   setBeforeUpdate: (fn: () => void) => void;
@@ -114,6 +114,7 @@ export function FamilyChartView({
   const deletePhotosRef = useRef(onDeletePersonPhotos);
   const sourceKeyRef = useRef(sourceKey);
   const focusRef = useRef(focusXref ?? "");
+  const originRef = useRef("");
   const openLinkedRef = useRef(onOpenLinkedTree);
   loadGedcomRef.current = onLoadGedcom;
   saveGedcomRef.current = onSaveGedcom;
@@ -272,8 +273,9 @@ export function FamilyChartView({
           paintSpouseLinks(box.current, spousesRef.current);
         });
         chartRef.current = chart;
+        originRef.current = chart.store.getMainId() || data[0]?.id || "";
         const focus = focusRef.current;
-        if (focus && data.some((person) => person.id === focus)) chart.updateMainId(focus);
+        if (focus && focus !== originRef.current && data.some((person) => person.id === focus)) chart.updateMainId(focus);
         chart.updateTree({ initial: true });
       })
       .catch((reason: unknown) => {
@@ -332,6 +334,16 @@ export function FamilyChartView({
       });
     }
     return xref;
+  }
+
+  function returnToOrigin() {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const origin = originRef.current;
+    const present = chart.store.getData().some((row) => !row.to_add && row.id === origin);
+    if (origin && present && chart.store.getMainId() !== origin) chart.updateMainId(origin);
+    setTrail([]);
+    chart.updateTree({ initial: false, tree_position: "fit", transition_time: 400 });
   }
 
   function returnToPrevious() {
@@ -773,18 +785,28 @@ export function FamilyChartView({
       ) : null}
       {people.length > 0 && !error && !drawError ? (
         <div className="absolute top-3 z-30 flex flex-col items-end gap-2" style={{ insetInlineEnd: "0.75rem" }}>
-          <button
-            type="button"
-            className="grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
-            aria-label="חיפוש"
-            aria-expanded={searchOpen}
-            onClick={() => {
-              setSearchOpen((open) => !open);
-              setListOpen(true);
-            }}
-          >
-            <SearchIcon className="size-6" />
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
+              aria-label="למקום הפתיחה"
+              onClick={returnToOrigin}
+            >
+              <TreeIcon className="size-6" />
+            </button>
+            <button
+              type="button"
+              className="grid size-11 place-items-center rounded-full bg-white text-neutral-900 shadow"
+              aria-label="חיפוש"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen((open) => !open);
+                setListOpen(true);
+              }}
+            >
+              <SearchIcon className="size-6" />
+            </button>
+          </div>
           {searchOpen ? (
             <div className="w-56">
               <input
