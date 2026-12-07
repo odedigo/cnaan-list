@@ -46,6 +46,7 @@ export function FamilyPersonSheet({
   onRemoveSpouse,
   onRemoveChild,
   onRemoveAncestors,
+  onMarkAncestorsDeceased,
   otherTrees,
   onLoadTreePeople,
   onLinkPerson,
@@ -76,6 +77,7 @@ export function FamilyPersonSheet({
   onRemoveSpouse?: (xref: string) => Promise<void>;
   onRemoveChild?: (xref: string) => Promise<void>;
   onRemoveAncestors?: () => Promise<void>;
+  onMarkAncestorsDeceased?: () => Promise<void>;
   otherTrees: TreeChoice[];
   onLoadTreePeople: (treeId: string) => Promise<TreePersonHit[]>;
   onLinkPerson: (treeId: string, personId: string, importAncestors: boolean) => Promise<void>;
@@ -97,6 +99,7 @@ export function FamilyPersonSheet({
   const [spouseStatus, setSpouseStatus] = useState<UnionStatus>("married");
   const [confirming, setConfirming] = useState(false);
   const [confirmingAncestors, setConfirmingAncestors] = useState(false);
+  const [confirmingDead, setConfirmingDead] = useState(false);
   const [unlinkTarget, setUnlinkTarget] = useState<{
     label: string;
     run: () => Promise<void>;
@@ -259,17 +262,29 @@ export function FamilyPersonSheet({
                   <option value="u">לא ידוע</option>
                 </select>
               </label>
-              <label className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  className="size-5"
-                  checked={draft.deceased}
-                  onChange={(event) =>
-                    setField("deceased", event.target.checked)
-                  }
-                />
-                <span>נפטר/ה</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+                <label className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    className="size-5"
+                    checked={draft.deceased}
+                    onChange={(event) =>
+                      setField("deceased", event.target.checked)
+                    }
+                  />
+                  <span>נפטר/ה</span>
+                </label>
+                {onMarkAncestorsDeceased ? (
+                  <button
+                    type="button"
+                    className="rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+                    disabled={busy || relatives.parents.length === 0}
+                    onClick={() => setConfirmingDead(true)}
+                  >
+                    סימון האבות כנפטרים
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : null}
           {tab === "photos" ? (
@@ -615,6 +630,52 @@ export function FamilyPersonSheet({
               type="button"
               className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
               onClick={() => setUnlinkTarget(null)}
+            >
+              ביטול
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {confirmingDead ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="סימון האבות כנפטרים"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
+            <p className="text-sm font-medium">{`לסמן את כל האבות מעל "${title}" כנפטרים?`}</p>
+            <p className="mt-2 text-sm text-neutral-600">
+              ההורים וכל מי שמעליהם יסומנו, כולל אנשים מוסתרים. האדם הזה לא
+              ישתנה.
+            </p>
+            <button
+              type="button"
+              className="mt-4 w-full rounded-xl bg-[var(--teal)] py-3 font-medium text-white disabled:opacity-40"
+              disabled={busy}
+              onClick={() => {
+                if (!onMarkAncestorsDeceased) return;
+                setBusy(true);
+                setError("");
+                void onMarkAncestorsDeceased()
+                  .then(() => setConfirmingDead(false))
+                  .catch((reason: unknown) => {
+                    setConfirmingDead(false);
+                    setError(
+                      reason instanceof Error && reason.message
+                        ? reason.message
+                        : "לא ניתן לסמן את האבות",
+                    );
+                  })
+                  .finally(() => setBusy(false));
+              }}
+            >
+              סימון
+            </button>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={() => setConfirmingDead(false)}
             >
               ביטול
             </button>

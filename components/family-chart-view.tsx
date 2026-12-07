@@ -605,6 +605,24 @@ export function FamilyChartView({
     chartRef.current?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
   }
 
+  async function markAncestorsDeceased(person: PersonCard) {
+    const chart = chartRef.current;
+    const data = chart?.store.getData() ?? [];
+    const marked = bloodAncestorIds(person.xref, data);
+    if (marked.size === 0) return;
+    recordsRef.current = recordsRef.current.map((row) => (marked.has(row.xref) ? { ...row, deceased: true } : row));
+    setRecords(recordsRef.current);
+    const cards = new Map(recordsRef.current.map((row) => [row.xref, row]));
+    for (const row of data) {
+      if (!marked.has(row.id) || row.to_add) continue;
+      const card = cards.get(row.id);
+      row.data.deceased = true;
+      if (card) row.data.birthday = lifeLine(card.birth_date, card.death_date, true);
+    }
+    await commit();
+    chart?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
+  }
+
   async function removeAncestors(person: PersonCard) {
     const chart = chartRef.current;
     const data = chart?.store.getData() ?? [];
@@ -876,6 +894,7 @@ export function FamilyChartView({
           onRemoveSpouse={(xref) => removeConnection(openPerson, xref, "spouse")}
           onRemoveChild={(xref) => removeConnection(openPerson, xref, "child")}
           onRemoveAncestors={() => removeAncestors(openPerson)}
+          onMarkAncestorsDeceased={() => markAncestorsDeceased(openPerson)}
           otherTrees={otherTrees}
           onLoadTreePeople={loadTreePeople}
           onLinkPerson={(treeId, personId, importAncestors) => linkPerson(openPerson, treeId, personId, importAncestors)}
@@ -1398,6 +1417,23 @@ function looseLine(x1: number, y1: number, x2: number, y2: number, kind?: UnionS
   path.setAttribute("class", kind ? `loose-link spouse-${kind}` : "loose-link");
   path.setAttribute("d", `M${x1} ${y1} L${x2} ${y2}`);
   return path;
+}
+
+function bloodAncestorIds(personId: string, data: ChartDatum[]) {
+  const byId = new Map(data.filter((row) => !row.to_add).map((row) => [row.id, row]));
+  const person = byId.get(personId);
+  const ancestors = new Set<string>();
+  if (!person) return ancestors;
+  const up = [...person.rels.parents];
+  while (up.length > 0) {
+    const id = up.pop();
+    if (!id || id === personId || ancestors.has(id) || !byId.has(id)) continue;
+    ancestors.add(id);
+    const row = byId.get(id);
+    if (!row) continue;
+    for (const parentId of row.rels.parents) up.push(parentId);
+  }
+  return ancestors;
 }
 
 function ancestorTreeIds(personId: string, data: ChartDatum[]) {
