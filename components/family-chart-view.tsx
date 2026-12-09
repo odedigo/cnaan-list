@@ -144,6 +144,9 @@ export function FamilyChartView({
   const looseAnchorRef = useRef<string | null>(null);
   const photosRef = useRef<FamilyPhoto[]>([]);
   const [empty, setEmpty] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const [addingPerson, setAddingPerson] = useState(false);
+  const pendingOpenRef = useRef("");
   const [drawError, setDrawError] = useState("");
   const [people, setPeople] = useState<PersonHit[]>([]);
   const [records, setRecords] = useState<PersonCard[]>([]);
@@ -289,6 +292,9 @@ export function FamilyChartView({
         const focus = focusRef.current;
         if (focus && focus !== originRef.current && data.some((person) => person.id === focus)) chart.updateMainId(focus);
         chart.updateTree({ initial: true });
+        const pending = pendingOpenRef.current;
+        pendingOpenRef.current = "";
+        if (pending && data.some((person) => person.id === pending)) setOpenXref(pending);
       })
       .catch((reason: unknown) => {
         if (!cancel) setDrawError(reason instanceof Error && reason.message ? reason.message : "לא ניתן לצייר את העץ");
@@ -298,10 +304,44 @@ export function FamilyChartView({
       chartRef.current = null;
       node.replaceChildren();
     };
-  }, [loadKey]);
+  }, [loadKey, generation]);
 
   const matches = matchingPeople(people, query);
   const openPerson = records.find((row) => row.xref === openXref) ?? null;
+
+  async function addFirstPerson() {
+    if (addingPerson || !persistRef.current) return;
+    setAddingPerson(true);
+    setDrawError("");
+    const person = blankRelative();
+    const card = cardFromPerson(person, person.id, true);
+    recordsRef.current = [card];
+    spousesRef.current = {};
+    setRecords([card]);
+    setSpouses({});
+    pendingOpenRef.current = card.xref;
+    try {
+      await commit([{
+        id: card.xref,
+        data: {
+          gender: card.sex === "f" ? "F" : "M",
+          "first name": displayGiven(card.given_name, card.hebrew_given),
+          "last name": displaySurname(card.surname, card.hebrew_surname),
+          birthday: "",
+          deceased: false,
+        },
+        rels: { parents: [], spouses: [], children: [] },
+      }]);
+      setGeneration((current) => current + 1);
+    } catch (reason) {
+      pendingOpenRef.current = "";
+      recordsRef.current = [];
+      setRecords([]);
+      setDrawError(reason instanceof Error && reason.message ? reason.message : "לא ניתן לשמור");
+    } finally {
+      setAddingPerson(false);
+    }
+  }
 
   function applyDraft(xref: string, draft: PersonDraft) {
     const next = recordsRef.current.map((row) => (row.xref === xref ? { ...row, ...draft } : row));
@@ -999,7 +1039,19 @@ export function FamilyChartView({
       ) : null}
       {error || drawError ? <p className="mx-3 mt-16 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error || drawError}</p> : null}
       {loading ? <p className="px-6 pt-16 text-center text-neutral-500">טוען…</p> : null}
-      {!loading && empty ? <p className="px-6 pt-16 text-center text-neutral-500">אין אנשים בקובץ</p> : null}
+      {!loading && empty ? (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 px-6">
+          <p className="text-center text-neutral-500">אין אנשים בעץ</p>
+          <button
+            type="button"
+            className="rounded-xl bg-[var(--teal)] px-4 py-3 font-medium text-white disabled:opacity-40"
+            disabled={addingPerson}
+            onClick={() => void addFirstPerson()}
+          >
+            {addingPerson ? "מוסיף…" : "הוספת אדם"}
+          </button>
+        </div>
+      ) : null}
       <style>{".f3 path.link, .f3 path.loose-link, .f3 .mini-tree line { stroke: #000; fill: none; } .f3 path.spouse-married { stroke: #1f7a4d; stroke-width: 2.5px; } .f3 path.spouse-divorced { stroke: #c0392b; stroke-width: 2.5px; } .f3 path.spouse-widowed { stroke: #6d28d9; stroke-width: 2.5px; } .f3 path.spouse-separated { stroke: #d97706; stroke-width: 2.5px; } .f3 path.spouse-partner { stroke: #2563eb; stroke-width: 2.5px; } .f3 div.card.card-deceased .card-inner { border: 3px solid #000; } .f3 div.card.card-spouse.card-male .card-inner, .f3 div.card.card-spouse.card-male .person-icon svg { background-color: #b4d3b1 !important; } .f3 div.card.card-spouse.card-female .card-inner, .f3 div.card.card-spouse.card-female .person-icon svg { background-color: #d7b6bc !important; } .f3 div.card-image-rect { width: 200px; min-width: 200px; max-width: 200px; overflow: hidden; } .f3 div.card-image-rect div.card-label { min-width: 0; flex: 1; height: auto; direction: rtl; text-align: center; align-items: center; } .f3 div.card-image-rect div.card-label > div { width: 100%; text-align: center; } .f3 div.card-image-rect div.card-label > div:nth-child(2) { direction: ltr; unicode-bidi: isolate; } .f3 div.card-image-rect img { width: 70px; height: 70px; padding: 0; margin-right: 10px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; } .f3 div.tree-link { position: absolute; top: -15px; left: -2px; z-index: 2; } .f3 div.tree-link svg { width: 44px; height: 25px; display: block; }"}</style>
       <div ref={box} dir="ltr" className="f3 relative min-h-0 flex-1 overflow-hidden" style={{ width: "100%", background: "var(--cream)", color: "#171717" }} />
       {openPerson ? (
