@@ -92,6 +92,7 @@ export type PersonDraft = {
   birth_place: string;
   death_date: string;
   death_place: string;
+  burial_place: string;
   note: string;
   deceased: boolean;
   nickname: string;
@@ -256,6 +257,24 @@ export async function setFamilyPhotoThumbnail(supabase: SupabaseClient, treeId: 
 export async function deleteFamilyPhoto(supabase: SupabaseClient, photoId: string) {
   const { error } = await supabase.from("family_person_images").delete().eq("id", photoId);
   raise(error, PHOTO_DELETE_FAILED);
+}
+
+export async function copyFamilyPhotos(
+  supabase: SupabaseClient,
+  treeId: string,
+  photos: { person_xref: string; content_type: string; data: string; thumbnail: boolean }[],
+) {
+  const rows = photos.filter((photo) => photo.person_xref.trim() && photo.data.trim());
+  if (rows.length === 0) return;
+  const { error } = await supabase.from("family_person_images").insert(rows.map((photo) => ({
+    tree_id: treeId,
+    person_xref: photo.person_xref,
+    content_type: photo.content_type,
+    data: photo.data,
+    thumbnail: photo.thumbnail,
+  })));
+  if (error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "42703" || error?.code === "PGRST204") return;
+  raise(error, SAVE_FAILED);
 }
 
 export async function deleteFamilyPhotos(supabase: SupabaseClient, treeId: string, xrefs: string[]) {

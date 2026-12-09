@@ -28,6 +28,7 @@ export type PersonPhoto = { id: string; src: string; thumbnail: boolean };
 export type PersonRelative = {
   xref: string;
   label: string;
+  sex?: PersonDraft["sex"];
   otherParent?: string;
 };
 
@@ -39,6 +40,7 @@ export function FamilyPersonSheet({
   onClose,
   onSave,
   onAddParents,
+  onAddParent,
   onAddChild,
   onAddSpouse,
   onSetSpouseStatus,
@@ -46,6 +48,7 @@ export function FamilyPersonSheet({
   onRemoveSpouse,
   onRemoveChild,
   onRemoveAncestors,
+  onSplitBranch,
   onMarkAncestorsDeceased,
   otherTrees,
   onLoadTreePeople,
@@ -70,6 +73,7 @@ export function FamilyPersonSheet({
   onClose: () => void;
   onSave: (draft: PersonDraft) => Promise<void>;
   onAddParents?: () => Promise<void>;
+  onAddParent?: () => Promise<void>;
   onAddChild?: () => Promise<void>;
   onAddSpouse?: (status: UnionStatus) => Promise<void>;
   onSetSpouseStatus?: (xref: string, status: UnionStatus) => Promise<void>;
@@ -77,6 +81,7 @@ export function FamilyPersonSheet({
   onRemoveSpouse?: (xref: string) => Promise<void>;
   onRemoveChild?: (xref: string) => Promise<void>;
   onRemoveAncestors?: () => Promise<void>;
+  onSplitBranch?: (name: string) => Promise<void>;
   onMarkAncestorsDeceased?: () => Promise<void>;
   otherTrees: TreeChoice[];
   onLoadTreePeople: (treeId: string) => Promise<TreePersonHit[]>;
@@ -100,6 +105,8 @@ export function FamilyPersonSheet({
   const [confirming, setConfirming] = useState(false);
   const [confirmingAncestors, setConfirmingAncestors] = useState(false);
   const [confirmingDead, setConfirmingDead] = useState(false);
+  const [splitting, setSplitting] = useState(false);
+  const [splitName, setSplitName] = useState("");
   const [unlinkTarget, setUnlinkTarget] = useState<{
     label: string;
     run: () => Promise<void>;
@@ -131,6 +138,28 @@ export function FamilyPersonSheet({
             : "לא ניתן לשמור",
         ),
       )
+      .finally(() => setBusy(false));
+  }
+
+  function submitSplit() {
+    const name = splitName.trim();
+    if (!name) {
+      setError("יש להזין שם");
+      return;
+    }
+    if (!onSplitBranch) return;
+    setBusy(true);
+    setError("");
+    void onSplitBranch(name)
+      .then(() => setSplitting(false))
+      .catch((reason: unknown) => {
+        setSplitting(false);
+        setError(
+          reason instanceof Error && reason.message
+            ? reason.message
+            : "לא ניתן להעביר את הענף",
+        );
+      })
       .finally(() => setBusy(false));
   }
 
@@ -327,6 +356,12 @@ export function FamilyPersonSheet({
                 onChange={(value) => setField("death_place", value)}
               />
               <Field
+                label="מקום קבורה"
+                value={draft.burial_place}
+                maxLength={120}
+                onChange={(value) => setField("burial_place", value)}
+              />
+              <Field
                 label="סיבת פטירה"
                 value={draft.cause_of_death}
                 maxLength={200}
@@ -375,6 +410,16 @@ export function FamilyPersonSheet({
                       onClick={() => addRelative(onAddParents)}
                     >
                       הוספת הורים
+                    </button>
+                  ) : null}
+                  {onAddParent && relatives.parents.length === 1 ? (
+                    <button
+                      type="button"
+                      className="rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+                      disabled={busy}
+                      onClick={() => addRelative(onAddParent)}
+                    >
+                      {relatives.parents[0].sex === "f" ? "הוספת אב" : "הוספת אם"}
                     </button>
                   ) : null}
                   <GedcomAncestorFile
@@ -511,6 +556,22 @@ export function FamilyPersonSheet({
                   </button>
                 ) : null}
               </section>
+              {onSplitBranch ? (
+                <section>
+                  <button
+                    type="button"
+                    className="rounded-xl bg-neutral-100 px-3 py-2 font-medium text-neutral-800 disabled:opacity-40"
+                    disabled={busy}
+                    onClick={() => {
+                      setError("");
+                      setSplitName(title === "ללא שם" ? "" : title.slice(0, 80));
+                      setSplitting(true);
+                    }}
+                  >
+                    העברה לעץ חדש
+                  </button>
+                </section>
+              ) : null}
             </div>
           ) : null}
           {tab === "link" ? (
@@ -630,6 +691,56 @@ export function FamilyPersonSheet({
               type="button"
               className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
               onClick={() => setUnlinkTarget(null)}
+            >
+              ביטול
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {splitting ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="העברה לעץ חדש"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-4 text-start">
+            <p className="text-sm font-medium">{`להעביר את האבות של "${title}" לעץ חדש?`}</p>
+            <p className="mt-2 text-sm text-neutral-600">
+              רק האבות יוסרו מהעץ הזה. האדם, בן או בת הזוג והצאצאים יועתקו
+              לעץ החדש ויישארו גם כאן. האדם יקושר לאותו אדם בעץ החדש, בשני
+              הכיוונים.
+            </p>
+            <label className="mt-3 block">
+              <span className="text-neutral-600">שם העץ</span>
+              <input
+                value={splitName}
+                maxLength={80}
+                onChange={(event) => setSplitName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  submitSplit();
+                }}
+                className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2 outline-none focus:border-[var(--teal)]"
+                style={{ fontSize: "1rem" }}
+                aria-label="שם העץ"
+              />
+            </label>
+            {error ? <p className="mt-2 text-sm text-red-700">{error}</p> : null}
+            <button
+              type="button"
+              className="mt-4 w-full rounded-xl bg-[var(--teal)] py-3 font-medium text-white disabled:opacity-40"
+              disabled={busy}
+              onClick={submitSplit}
+            >
+              העברה
+            </button>
+            <button
+              type="button"
+              className="mt-2 w-full rounded-xl bg-neutral-100 py-3 font-medium text-neutral-700"
+              onClick={() => setSplitting(false)}
             >
               ביטול
             </button>
@@ -1310,6 +1421,8 @@ function Area({
   );
 }
 
+const GEDCOM_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const HEBREW_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
 const DATE_MONTHS: Record<string, string> = {
   JAN: "01",
   FEB: "02",
@@ -1325,6 +1438,45 @@ const DATE_MONTHS: Record<string, string> = {
   DEC: "12",
 };
 
+function splitDate(value: string) {
+  const text = value.trim().replace(/^(?:ABT|EST|CAL|BEF|AFT|ABOUT|CIR|FROM|BET)\s+/i, "");
+  const iso = text.match(/^(\d{1,4})-(\d{2})-(\d{2})$/);
+  if (iso && Number(iso[2]) >= 1 && Number(iso[2]) <= 12 && Number(iso[3]) >= 1 && Number(iso[3]) <= 31) {
+    return { day: String(Number(iso[3])), month: iso[2], year: iso[1] };
+  }
+  const yearMonth = text.match(/^(\d{1,4})-(\d{2})$/);
+  if (yearMonth && Number(yearMonth[2]) >= 1 && Number(yearMonth[2]) <= 12) {
+    return { day: "", month: yearMonth[2], year: yearMonth[1] };
+  }
+  const full = text.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{1,4})$/);
+  const fullMonth = full ? DATE_MONTHS[full[2].toUpperCase()] : "";
+  if (full && fullMonth) return { day: String(Number(full[1])), month: fullMonth, year: full[3] };
+  const dayMonth = text.match(/^(\d{1,2})\s+([A-Za-z]{3})$/);
+  const namedDayMonth = dayMonth ? DATE_MONTHS[dayMonth[2].toUpperCase()] : "";
+  if (dayMonth && namedDayMonth) return { day: String(Number(dayMonth[1])), month: namedDayMonth, year: "" };
+  const monthYear = text.match(/^([A-Za-z]{3})\s+(\d{1,4})$/);
+  const namedMonth = monthYear ? DATE_MONTHS[monthYear[1].toUpperCase()] : "";
+  if (monthYear && namedMonth) return { day: "", month: namedMonth, year: monthYear[2] };
+  const month = text.match(/^([A-Za-z]{3})$/);
+  const loneMonth = month ? DATE_MONTHS[month[1].toUpperCase()] : "";
+  if (month && loneMonth) return { day: "", month: loneMonth, year: "" };
+  if (/^\d{1,4}$/.test(text)) return { day: "", month: "", year: text };
+  return { day: "", month: "", year: "" };
+}
+
+function joinDate(day: string, month: string, year: string) {
+  const y = year.replace(/\D/g, "").slice(0, 4);
+  const mon = GEDCOM_MONTHS[Number(month) - 1] ?? "";
+  const n = /^\d{1,2}$/.test(day) ? Number(day) : 0;
+  const d = n >= 1 && n <= 31 ? String(n) : "";
+  if (d && mon && y) return `${d} ${mon} ${y}`;
+  if (d && mon) return `${d} ${mon}`;
+  if (mon && y) return `${mon} ${y}`;
+  if (mon) return mon;
+  if (y) return y;
+  return "";
+}
+
 function DateField({
   label,
   value,
@@ -1334,28 +1486,74 @@ function DateField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const iso = calendarValue(value);
+  const parsed = splitDate(value);
+  const [day, setDay] = useState(parsed.day);
+  const [month, setMonth] = useState(parsed.month);
+  const [year, setYear] = useState(parsed.year);
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    const next = splitDate(value);
+    setSeen(value);
+    setDay(next.day);
+    setMonth(next.month);
+    setYear(next.year);
+  }
+
+  function commit(nextDay: string, nextMonth: string, nextYear: string) {
+    setDay(nextDay);
+    setMonth(nextMonth);
+    setYear(nextYear);
+    const text = joinDate(nextDay, nextMonth, nextYear);
+    setSeen(text);
+    if (text !== value) onChange(text);
+  }
+
   return (
-    <label className="block">
+    <div>
       <span className="text-neutral-600">{label}</span>
-      <input
-        type="date"
-        value={iso}
-        dir="ltr"
-        onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2 text-end outline-none"
-        style={{ fontSize: "1rem" }}
-        aria-label={label}
-      />
-      {value.trim() && !iso ? (
-        <span
+      <div className="mt-1 flex gap-2">
+        <input
+          value={day}
+          inputMode="numeric"
+          maxLength={2}
           dir="ltr"
-          className="mt-1 block text-end text-sm text-neutral-500"
+          placeholder="יום"
+          aria-label={`${label}, יום`}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/\D/g, "").slice(0, 2);
+            if (digits !== "" && Number(digits) > 31) return;
+            commit(digits, month, year);
+          }}
+          className="w-16 rounded-xl border border-neutral-300 px-2 py-2 text-center outline-none"
+          style={{ fontSize: "1rem" }}
+        />
+        <select
+          value={month}
+          aria-label={`${label}, חודש`}
+          onChange={(event) => commit(day, event.target.value, year)}
+          className="min-w-0 flex-1 rounded-xl border border-neutral-300 bg-white py-2 ps-3 outline-none"
+          style={{ fontSize: "1rem" }}
         >
-          {value}
-        </span>
-      ) : null}
-    </label>
+          <option value="">חודש</option>
+          {HEBREW_MONTHS.map((name, index) => (
+            <option key={name} value={String(index + 1).padStart(2, "0")}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <input
+          value={year}
+          inputMode="numeric"
+          maxLength={4}
+          dir="ltr"
+          placeholder="שנה"
+          aria-label={`${label}, שנה`}
+          onChange={(event) => commit(day, month, event.target.value.replace(/\D/g, "").slice(0, 4))}
+          className="w-20 rounded-xl border border-neutral-300 px-2 py-2 text-center outline-none"
+          style={{ fontSize: "1rem" }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -1503,11 +1701,3 @@ function GedcomAncestorFile({
   );
 }
 
-function calendarValue(value: string) {
-  const trimmed = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const match = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/);
-  const month = match ? DATE_MONTHS[match[2].toUpperCase()] : "";
-  if (!match || !month) return "";
-  return `${match[3]}-${month}-${match[1].padStart(2, "0")}`;
-}

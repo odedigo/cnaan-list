@@ -10,6 +10,7 @@ import { CloseIcon, CopyIcon, DotsIcon, DownloadIcon, PenIcon } from "@/componen
 import { useLists } from "@/components/lists-provider";
 import {
   addFamilyPhoto,
+  copyFamilyPhotos,
   createFamilyTree,
   deleteFamilyPhoto,
   deleteFamilyPhotos,
@@ -450,6 +451,23 @@ export function TreesPage({ active }: { active: boolean }) {
           onSetThumbnail={(xref, photoId) => setFamilyPhotoThumbnail(supabase, tree.id, xref, photoId)}
           onDeletePhoto={(id) => deleteFamilyPhoto(supabase, id)}
           onDeletePersonPhotos={(xrefs) => deleteFamilyPhotos(supabase, tree.id, xrefs)}
+          onCreateTree={async (treeName, text, photos) => {
+            if (!accountId) throw new Error("לא ניתן לשמור");
+            const created = await createFamilyTree(supabase, accountId, treeName);
+            try {
+              await saveFamilyGedcom(supabase, created.id, text);
+              await copyFamilyPhotos(supabase, created.id, photos);
+            } catch (reason) {
+              await deleteFamilyTree(supabase, created.id).catch(() => undefined);
+              throw reason;
+            }
+            setTrees((current) => [...current, created]);
+            return { id: created.id, name: created.name };
+          }}
+          onDeleteTree={async (id) => {
+            await deleteFamilyTree(supabase, id);
+            setTrees((current) => current.filter((item) => item.id !== id));
+          }}
         />
       ) : null}
     </div>

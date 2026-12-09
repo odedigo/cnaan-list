@@ -7,8 +7,8 @@ import "family-chart/styles/family-chart.css";
 
 import { FamilyPersonSheet, type PersonCard } from "@/components/family-person-sheet";
 import { ChevronIcon, HomeIcon, SearchIcon, TreeIcon } from "@/components/icons";
-import { ancestorsOnly, familyAbove, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
-import type { FamilyPerson, FamilyPhoto, PersonDraft, UnionStatus } from "@/lib/family-trees";
+import { ancestorsOnly, familyAbove, familyBranch, gedcomText, parseGedcom, plainNote, type GedcomPerson, type GedcomTree, type GedcomUnion } from "@/lib/gedcom";
+import type { FamilyPerson, FamilyPhoto, FamilySex, PersonDraft, UnionStatus } from "@/lib/family-trees";
 import { shrinkImage } from "@/lib/images";
 import { lockScreenOrientation } from "@/lib/screen-orientation";
 
@@ -81,6 +81,8 @@ export function FamilyChartView({
   onSetThumbnail,
   onDeletePhoto,
   onDeletePersonPhotos,
+  onCreateTree,
+  onDeleteTree,
 }: {
   name: string;
   bytes: Uint8Array | null;
@@ -100,6 +102,12 @@ export function FamilyChartView({
   onSetThumbnail: (xref: string, photoId: string) => Promise<void>;
   onDeletePhoto: (photoId: string) => Promise<void>;
   onDeletePersonPhotos: (xrefs: string[]) => Promise<void>;
+  onCreateTree: (
+    name: string,
+    gedcom: string,
+    photos: { person_xref: string; content_type: string; data: string; thumbnail: boolean }[],
+  ) => Promise<{ id: string; name: string }>;
+  onDeleteTree: (treeId: string) => Promise<void>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ChartJump | null>(null);
@@ -112,6 +120,8 @@ export function FamilyChartView({
   const setThumbnailRef = useRef(onSetThumbnail);
   const deletePhotoRef = useRef(onDeletePhoto);
   const deletePhotosRef = useRef(onDeletePersonPhotos);
+  const createTreeRef = useRef(onCreateTree);
+  const deleteTreeRef = useRef(onDeleteTree);
   const sourceKeyRef = useRef(sourceKey);
   const focusRef = useRef(focusXref ?? "");
   const originRef = useRef("");
@@ -123,6 +133,8 @@ export function FamilyChartView({
   setThumbnailRef.current = onSetThumbnail;
   deletePhotoRef.current = onDeletePhoto;
   deletePhotosRef.current = onDeletePersonPhotos;
+  createTreeRef.current = onCreateTree;
+  deleteTreeRef.current = onDeleteTree;
   sourceKeyRef.current = sourceKey;
   focusRef.current = focusXref ?? "";
   openLinkedRef.current = onOpenLinkedTree;
@@ -383,7 +395,7 @@ export function FamilyChartView({
   }
 
   async function addParents(person: PersonCard) {
-    const parentIds = [rememberPerson(blankRelative()), rememberPerson(blankRelative())];
+    const parentIds = [rememberPerson(blankRelative(false, "m")), rememberPerson(blankRelative(false, "f"))];
     const data = chartRef.current?.store.getData() ?? [];
     const child = data.find((row) => row.id === person.xref);
     for (const parentId of parentIds) {
@@ -392,6 +404,28 @@ export function FamilyChartView({
       if (parent) relate(parent.rels.children, person.xref);
     }
     relatePair(data, parentIds);
+    showAround(person.xref);
+    await commit();
+  }
+
+  async function addMissingParent(person: PersonCard) {
+    const data = chartRef.current?.store.getData() ?? [];
+    const child = data.find((row) => row.id === person.xref && !row.to_add);
+    const parentIds = (child?.rels.parents ?? []).filter((id) => data.some((row) => row.id === id && !row.to_add));
+    if (!child || parentIds.length !== 1) return;
+    const existingId = parentIds[0];
+    const existing = recordsRef.current.find((row) => row.xref === existingId);
+    const sex: FamilySex = existing?.sex === "f" ? "m" : "f";
+    const parentId = rememberPerson(blankRelative(false, sex));
+    const parent = data.find((row) => row.id === parentId);
+    relate(child.rels.parents, parentId);
+    if (parent) relate(parent.rels.children, person.xref);
+    relatePair(data, [existingId, parentId]);
+    if (!(spousesRef.current[existingId] ?? []).some((tie) => tie.xref === parentId)) {
+      const next = tieSpouses(spousesRef.current, existingId, parentId, "married", null);
+      spousesRef.current = next;
+      setSpouses(next);
+    }
     showAround(person.xref);
     await commit();
   }
@@ -623,6 +657,89 @@ export function FamilyChartView({
     chart?.updateTree({ initial: false, tree_position: "inherit", transition_time: 0 });
   }
 
+  async function splitBranch(person: PersonCard, name: string) {
+    const chart = chartRef.current;
+    const data = chart?.store.getData() ?? [];
+    const homeId = sourceKeyRef.current;
+    if (!chart || !homeId) return;
+    const parsed = parseGedcom(new TextEncoder().encode(gedcomFromChart(recordsRef.current, spousesRef.current, data)));
+    const branch = familyBranch(parsed, person.xref);
+    if (!branch.tree.people.some((item) => item.xref === person.xref)) throw new Error("האדם לא נמצא בעץ");
+    const map = new Map<string, string>();
+    for (const item of branch.tree.people) map.set(item.xref, `@I${crypto.randomUUID().replace(/-/g, "")}@`);
+    const newXref = map.get(person.xref) ?? "";
+    const moved = new Set(branch.moved);
+    const nextTree: GedcomTree = {
+      people: branch.tree.people.map((item) => ({ ...item, xref: map.get(item.xref) ?? item.xref })),
+      unions: branch.tree.unions.map((union) => ({
+        partnerA: union.partnerA ? map.get(union.partnerA) ?? null : null,
+        partnerB: union.partnerB ? map.get(union.partnerB) ?? null : null,
+        children: union.children.flatMap((id) => {
+          const next = map.get(id);
+          return next ? [next] : [];
+        }),
+        status: union.status,
+      })),
+    };
+    const photos = photosRef.current.flatMap((photo) => {
+      const xref = map.get(photo.person_xref);
+      return xref ? [{ person_xref: xref, content_type: photo.content_type, data: photo.data, thumbnail: photo.thumbnail }] : [];
+    });
+    const created = await createTreeRef.current(name, gedcomText(nextTree), photos);
+    const snapshotRecords = recordsRef.current;
+    const snapshotSpouses = spousesRef.current;
+    const snapshotData = data.map((row) => ({
+      id: row.id,
+      data: { ...row.data },
+      rels: { parents: [...row.rels.parents], spouses: [...row.rels.spouses], children: [...row.rels.children] },
+      to_add: row.to_add,
+    }));
+    try {
+      const kept = data.filter((row) => !moved.has(row.id) && !row.to_add);
+      for (const row of kept) {
+        row.rels.parents = row.rels.parents.filter((id) => !moved.has(id));
+        row.rels.spouses = row.rels.spouses.filter((id) => !moved.has(id));
+        row.rels.children = row.rels.children.filter((id) => !moved.has(id));
+      }
+      data.splice(0, data.length, ...kept);
+      dropMissingLinks(kept);
+      recordsRef.current = recordsRef.current.flatMap((row) => {
+        if (moved.has(row.xref)) return [];
+        if (row.xref === person.xref) return [{ ...row, linkTree: created.id, linkPerson: newXref }];
+        return [row];
+      });
+      setRecords(recordsRef.current);
+      setPeople((current) => current.filter((row) => !moved.has(row.id)));
+      const keptTies: Record<string, SpouseTie[]> = {};
+      for (const [id, ties] of Object.entries(spousesRef.current)) {
+        if (moved.has(id)) continue;
+        const list = ties.filter((tie) => !moved.has(tie.xref));
+        if (list.length > 0) keptTies[id] = list;
+      }
+      spousesRef.current = keptTies;
+      setSpouses(keptTies);
+      setTrail((stack) => stack.filter((id) => !moved.has(id)));
+      await commit(kept);
+    } catch (reason) {
+      data.splice(0, data.length, ...snapshotData);
+      recordsRef.current = snapshotRecords;
+      setRecords(snapshotRecords);
+      spousesRef.current = snapshotSpouses;
+      setSpouses(snapshotSpouses);
+      await deleteTreeRef.current(created.id).catch(() => undefined);
+      throw reason;
+    }
+    await dropPersonPhotos([...moved]);
+    if (moved.has(chart.store.getMainId())) chart.updateMainId(person.xref);
+    looseAnchorRef.current = person.xref;
+    chart.updateTree({ initial: false, tree_position: "main_to_middle", transition_time: 400 });
+    await writeMutualLink(homeId, person.xref, created.id, newXref, person.linkTree, person.linkPerson);
+    for (const row of snapshotRecords) {
+      if (!moved.has(row.xref) || !row.linkTree || !row.linkPerson) continue;
+      await clearBackLink(row.linkTree, row.linkPerson, homeId, row.xref);
+    }
+  }
+
   async function removeAncestors(person: PersonCard) {
     const chart = chartRef.current;
     const data = chart?.store.getData() ?? [];
@@ -769,6 +886,12 @@ export function FamilyChartView({
 
   return (
     <div dir="rtl" className="fixed inset-0 z-[80] flex flex-col bg-[var(--cream)] text-neutral-900" role="dialog" aria-modal="true" aria-label={name}>
+      <p
+        className="pointer-events-none absolute top-3 z-20 flex h-11 items-center justify-center truncate text-neutral-400"
+        style={{ left: "50%", transform: "translateX(-50%)", maxWidth: "calc(100% - 9.5rem)" }}
+      >
+        {name}
+      </p>
       <div className="absolute top-3 z-30 flex gap-2" style={{ insetInlineStart: "0.75rem" }}>
         <button
           type="button"
@@ -888,12 +1011,14 @@ export function FamilyChartView({
           onOpenRelative={(xref) => setOpenXref(xref)}
           onAddChild={() => addChild(openPerson)}
           onAddParents={() => addParents(openPerson)}
+          onAddParent={() => addMissingParent(openPerson)}
           onAddSpouse={(status) => addSpouse(openPerson, status)}
           onSetSpouseStatus={(xref, status) => setSpouseStatus(openPerson.xref, xref, status)}
           onRemoveParent={(xref) => removeConnection(openPerson, xref, "parent")}
           onRemoveSpouse={(xref) => removeConnection(openPerson, xref, "spouse")}
           onRemoveChild={(xref) => removeConnection(openPerson, xref, "child")}
           onRemoveAncestors={() => removeAncestors(openPerson)}
+          onSplitBranch={(name) => splitBranch(openPerson, name)}
           onMarkAncestorsDeceased={() => markAncestorsDeceased(openPerson)}
           otherTrees={otherTrees}
           onLoadTreePeople={loadTreePeople}
@@ -947,7 +1072,7 @@ function relativesOf(xref: string, records: PersonCard[], spouses: Record<string
   const byId = new Map(records.map((record) => [record.xref, record]));
   const named = (ids: string[] | undefined) => (ids ?? []).flatMap((id) => {
     const record = byId.get(id);
-    return record ? [{ xref: record.xref, label: labelOf(record) || "ללא שם" }] : [];
+    return record ? [{ xref: record.xref, label: labelOf(record) || "ללא שם", sex: record.sex }] : [];
   });
   const links = (spouses[xref] ?? []).flatMap((tie) => {
     const record = byId.get(tie.xref);
@@ -999,6 +1124,7 @@ function cardFromPerson(person: FamilyPerson, xref: string, stored: boolean): Pe
     birth_place: person.birth_place,
     death_date: person.death_date,
     death_place: person.death_place,
+    burial_place: "",
     note: person.note,
     deceased: person.deceased,
     nickname: person.nickname,
@@ -1020,7 +1146,7 @@ function spouseOf(xref: string, data: ChartDatum[]) {
   return person?.rels.spouses.find((id) => data.some((row) => row.id === id && !row.to_add)) ?? null;
 }
 
-function blankRelative(deceased = false): FamilyPerson {
+function blankRelative(deceased = false, sex: FamilySex = "u"): FamilyPerson {
   return {
     id: `@I${crypto.randomUUID().replace(/-/g, "")}@`,
     account_id: "",
@@ -1029,7 +1155,7 @@ function blankRelative(deceased = false): FamilyPerson {
     surname: "",
     hebrew_given: "",
     hebrew_surname: "",
-    sex: "u",
+    sex,
     birth_date: "",
     birth_place: "",
     death_date: "",
@@ -1138,8 +1264,8 @@ const LIFE_MONTHS: Record<string, number> = {
 function lifeLine(birth: string, death: string, _deceased: boolean) {
   const born = dateParts(birth ?? "");
   const died = dateParts(death ?? "");
-  if (!born) return "";
-  if (!died) return String(born.year);
+  if (!born?.year) return "";
+  if (!died?.year) return String(born.year);
   const difference = died.year - born.year;
   const age = died.month === undefined || born.month === undefined
     ? (difference >= 0 ? difference : null)
@@ -1150,20 +1276,27 @@ function lifeLine(birth: string, death: string, _deceased: boolean) {
 
 function dateParts(value: string) {
   const text = value.trim().replace(/^(?:ABT|EST|CAL|BEF|AFT|ABOUT|CIR|FROM|BET)\s+/i, "");
-  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const iso = text.match(/^(\d{1,4})-(\d{2})-(\d{2})$/);
   if (iso) {
     const month = Number(iso[2]) - 1;
     const day = Number(iso[3]);
-    if (month >= 0 && month <= 11 && day >= 1 && day <= 31) return { year: Number(iso[1]), month, day };
-    return { year: Number(iso[1]) };
+    const year = Number(iso[1]);
+    if (month >= 0 && month <= 11 && day >= 1 && day <= 31) return { year, month, day };
+    if (year) return { year };
   }
-  const full = text.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/);
+  const yearMonth = text.match(/^(\d{1,4})-(\d{2})$/);
+  if (yearMonth) {
+    const month = Number(yearMonth[2]) - 1;
+    if (month >= 0 && month <= 11) return { year: Number(yearMonth[1]), month };
+  }
+  const full = text.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{1,4})$/);
   const fullMonth = full ? LIFE_MONTHS[full[2].toUpperCase()] : undefined;
   if (full && fullMonth !== undefined) return { year: Number(full[3]), month: fullMonth, day: Number(full[1]) };
-  const monthYear = text.match(/^([A-Za-z]{3})\s+(\d{4})$/);
+  const monthYear = text.match(/^([A-Za-z]{3})\s+(\d{1,4})$/);
   const namedMonth = monthYear ? LIFE_MONTHS[monthYear[1].toUpperCase()] : undefined;
   if (monthYear && namedMonth !== undefined) return { year: Number(monthYear[2]), month: namedMonth };
-  const year = text.match(/^(\d{4})\b/) ?? value.match(/(\d{4})/);
+  if (/^\d{1,4}$/.test(text)) return { year: Number(text) };
+  const year = text.match(/(\d{4})/);
   return year ? { year: Number(year[1]) } : null;
 }
 
@@ -1250,7 +1383,8 @@ function personNames(given: string, surname: string, hebrewGiven: string, hebrew
 }
 
 function yearOf(value: string) {
-  return (value ?? "").match(/(\d{4})/)?.[1] ?? "";
+  const year = dateParts(value ?? "")?.year;
+  return year ? String(year) : "";
 }
 
 function treeLinkHandle() {
@@ -1534,6 +1668,7 @@ function personCards(tree: GedcomTree, stored: boolean): PersonCard[] {
     birth_place: person.birthPlace,
     death_date: person.deathDate,
     death_place: person.deathPlace,
+    burial_place: person.burialPlace ?? "",
     note: plainNote(person.note),
     deceased: person.deceased,
     nickname: person.nickname,
@@ -1563,6 +1698,7 @@ function cardFromGedcom(person: GedcomPerson, xref: string, stored: boolean): Pe
     birth_place: person.birthPlace,
     death_date: person.deathDate,
     death_place: person.deathPlace,
+    burial_place: person.burialPlace ?? "",
     note: plainNote(person.note),
     deceased: person.deceased,
     nickname: person.nickname,
@@ -1646,6 +1782,7 @@ function gedcomFromChart(records: PersonCard[], spouses: Record<string, SpouseTi
       birthPlace: person.birth_place ?? "",
       deathDate: person.death_date ?? "",
       deathPlace: person.death_place ?? "",
+      burialPlace: person.burial_place ?? "",
       deceased: person.deceased || Boolean((person.death_date ?? "").trim()),
       note: person.note ?? "",
       nickname: person.nickname ?? "",

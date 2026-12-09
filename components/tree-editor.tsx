@@ -1721,6 +1721,7 @@ function draftOf(person: FamilyPerson): PersonDraft {
     birth_place: person.birth_place,
     death_date: person.death_date,
     death_place: person.death_place,
+    burial_place: "",
     note: plainNote(person.note),
     deceased: person.deceased,
     nickname: person.nickname,

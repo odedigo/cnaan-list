@@ -13,6 +13,7 @@ export type GedcomPerson = {
   birthPlace: string;
   deathDate: string;
   deathPlace: string;
+  burialPlace: string;
   deceased: boolean;
   note: string;
   nickname: string;
@@ -193,6 +194,52 @@ export function ancestorsOnly(tree: GedcomTree, xref: string): GedcomTree {
   return { people, unions };
 }
 
+export function familyBranch(tree: GedcomTree, xref: string) {
+  const ids = new Set(tree.people.map((person) => person.xref));
+  if (!ids.has(xref)) return { tree: { people: [], unions: [] }, moved: [] as string[] };
+  const rels = relationIndex(tree);
+  const ancestors = new Set<string>();
+  const up = [...(rels.get(xref)?.parents ?? [])];
+  while (up.length > 0) {
+    const id = up.pop();
+    if (!id || id === xref || ancestors.has(id) || !ids.has(id)) continue;
+    ancestors.add(id);
+    up.push(...(rels.get(id)?.parents ?? []));
+  }
+  const descendants = new Set<string>();
+  const down = [...(rels.get(xref)?.children ?? [])];
+  while (down.length > 0) {
+    const id = down.pop();
+    if (!id || id === xref || descendants.has(id) || !ids.has(id)) continue;
+    descendants.add(id);
+    down.push(...(rels.get(id)?.children ?? []));
+  }
+  const stay = new Set<string>([xref, ...descendants]);
+  for (const id of [xref, ...descendants]) {
+    for (const spouseId of rels.get(id)?.spouses ?? []) {
+      if (ids.has(spouseId)) stay.add(spouseId);
+    }
+  }
+  const blood = new Set<string>([xref, ...ancestors, ...descendants]);
+  const copy = new Set(blood);
+  for (const id of blood) {
+    for (const spouseId of rels.get(id)?.spouses ?? []) {
+      if (ids.has(spouseId)) copy.add(spouseId);
+    }
+  }
+  const people = tree.people.filter((person) => copy.has(person.xref)).map((person) => ({ ...person, linkTree: "", linkPerson: "" }));
+  const unions: GedcomUnion[] = [];
+  for (const union of tree.unions) {
+    const partnerA = union.partnerA && copy.has(union.partnerA) ? union.partnerA : null;
+    const partnerB = union.partnerB && copy.has(union.partnerB) ? union.partnerB : null;
+    if (!partnerA && !partnerB) continue;
+    const children = union.children.filter((id) => copy.has(id));
+    if (children.length === 0 && !(partnerA && partnerB)) continue;
+    unions.push({ partnerA, partnerB, children, status: union.status });
+  }
+  return { tree: { people, unions }, moved: [...ancestors].filter((id) => !stay.has(id)) };
+}
+
 function relationIndex(tree: GedcomTree) {
   const rels = new Map<string, { parents: string[]; spouses: string[]; children: string[] }>();
   const row = (id: string) => {
@@ -279,6 +326,7 @@ function readPerson(xref: string, body: GedcomLine[]): GedcomPerson {
     birthPlace: "",
     deathDate: "",
     deathPlace: "",
+    burialPlace: "",
     deceased: false,
     note: "",
     nickname: "",
@@ -303,7 +351,7 @@ function readPerson(xref: string, body: GedcomLine[]): GedcomPerson {
   let place: PlaceBits | null = null;
   const places: PlaceBits[] = [];
   let conc: ConcTarget = "";
-  let section: "" | "birth" | "death" | "note" | "resi" = "";
+  let section: "" | "birth" | "death" | "burial" | "note" | "resi" = "";
   let name: { role: "primary" | "extra"; parts: NameParts } | null = null;
   let tran: { parts: NameParts; lang: string; hebrew: boolean } | null = null;
   let hebrew: NameParts | null = null;
@@ -367,7 +415,8 @@ function readPerson(xref: string, body: GedcomLine[]): GedcomPerson {
       else if (line.tag === "DEAT") {
         section = "death";
         person.deceased = true;
-      } else if (line.tag === "ISDEAD" && /^(Y|YES|TRUE|1)$/i.test(line.value.trim())) person.deceased = true;
+      } else if (line.tag === "BURI") section = "burial";
+      else if (line.tag === "ISDEAD" && /^(Y|YES|TRUE|1)$/i.test(line.value.trim())) person.deceased = true;
       else if (line.tag === "_LINK") {
         const [treeId, personId] = line.value.trim().split(/\s+/);
         if (treeId && personId) {
@@ -422,6 +471,7 @@ function readPerson(xref: string, body: GedcomLine[]): GedcomPerson {
       conc = "nick";
     } else if (line.level === 2 && section === "death" && line.tag === "DATE") person.deathDate = clean(line.value);
     else if (line.level === 2 && section === "death" && line.tag === "PLAC") person.deathPlace = clean(line.value);
+    else if (line.level === 2 && section === "burial" && line.tag === "PLAC") person.burialPlace = clean(line.value);
     else if (line.level === 2 && (section === "resi" || section === "birth" || section === "death") && line.tag === "ADDR") {
       commitPlace();
       place = emptyPlace(line.value, section === "resi" ? 1 : section === "birth" ? 3 : 4);
@@ -526,6 +576,7 @@ function emptyPerson(xref: string): GedcomPerson {
     birthPlace: "",
     deathDate: "",
     deathPlace: "",
+    burialPlace: "",
     deceased: false,
     note: "",
     nickname: "",
@@ -737,6 +788,7 @@ export function gedcomText(tree: GedcomTree) {
       birthPlace: raw.birthPlace ?? "",
       deathDate: raw.deathDate ?? "",
       deathPlace: raw.deathPlace ?? "",
+      burialPlace: raw.burialPlace ?? "",
       note: raw.note ?? "",
       nickname: raw.nickname ?? "",
       cause: raw.cause ?? "",
@@ -771,6 +823,10 @@ export function gedcomText(tree: GedcomTree) {
       if (person.deathDate.trim()) lines.push(`2 DATE ${gedcomValue(gedcomDate(person.deathDate))}`);
       if (person.deathPlace.trim()) lines.push(`2 PLAC ${gedcomValue(person.deathPlace)}`);
       if (person.cause.trim()) lines.push(...textLines(2, "CAUS", person.cause));
+    }
+    if (person.burialPlace.trim()) {
+      lines.push("1 BURI");
+      lines.push(`2 PLAC ${gedcomValue(person.burialPlace)}`);
     }
     for (const job of person.occupation.split("\n")) {
       if (job.trim()) lines.push(...textLines(1, "OCCU", job));
@@ -816,10 +872,14 @@ export function gedcomText(tree: GedcomTree) {
 }
 
 function gedcomDate(value: string) {
-  const iso = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const month = iso ? GEDCOM_MONTHS[Number(iso[2]) - 1] : "";
-  if (!iso || !month) return value.trim();
-  return `${Number(iso[3])} ${month} ${iso[1]}`;
+  const text = value.trim();
+  const iso = text.match(/^(\d{1,4})-(\d{2})-(\d{2})$/);
+  const isoMonth = iso ? GEDCOM_MONTHS[Number(iso[2]) - 1] : "";
+  if (iso && isoMonth) return `${Number(iso[3])} ${isoMonth} ${iso[1]}`;
+  const yearMonth = text.match(/^(\d{1,4})-(\d{2})$/);
+  const named = yearMonth ? GEDCOM_MONTHS[Number(yearMonth[2]) - 1] : "";
+  if (yearMonth && named) return `${named} ${yearMonth[1]}`;
+  return text;
 }
 
 function gedcomValue(value: string) {
